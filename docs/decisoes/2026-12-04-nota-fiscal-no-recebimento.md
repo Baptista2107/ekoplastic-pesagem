@@ -89,6 +89,13 @@ vem a tela de pesagem de sempre.
   cancelamento que falha na troca de pessoa (F4); restauração que cancela
   a sessão vazia no servidor com lista local cheia, e outro aparelho que
   cancela a sessão vazia deste (F5).
+- **No ar no Mini PC em 04/12 às 14:59** (747a840, "pode ativar" do
+  Gustavo). Próxima rodada, do revisor do 747a840: (a) na troca de pessoa,
+  manter o leitor e a película presos até a impressão em voo terminar (hoje
+  a película solta em 8 s e, se a impressão passar disso, quem entrou pode
+  imprimir na sessão da anterior com a nota dela); (b) tempo-limite no
+  servidor para o PowerShell da impressão (lib/impressao.js), para o fetch
+  sempre voltar.
 - **Teste de tela instável com a VPS carregada (carga 6-7):** em 4 rodadas
   completas do nota_fiscal_tela.py, 2 verdes; as outras caíram em pontos
   diferentes a cada vez (verificações que passavam sempre). Não roda no
