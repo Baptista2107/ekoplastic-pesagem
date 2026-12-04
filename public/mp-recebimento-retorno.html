@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="/acesso-colaborador.js"></script>
+<script src="/nota-fiscal.js"></script>
 <title>Matéria-Prima · Recebimento + Retorno · v2</title>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
 <style>
@@ -1196,6 +1197,39 @@ body.modo-retorno #btn-corrigir { display: none; }
 }
 .ret-peso-input { border-color: var(--devol) !important; }
 .ret-peso-input:focus { border-color: var(--devol) !important; }
+
+/* ─── NÚMERO DA NOTA (04/12/2026, desenho do Gustavo) ───
+   Antes de pesar, o recebimento pede o número da nota num teclado na tela.
+   Enquanto pede, o resto do modo some (classe .pedindo-nota). */
+#modo-recebimento.pedindo-nota > :not(#tela-nota) { display: none !important; }
+.tela-nota { display: none; flex-direction: column; align-items: center; gap: 14px;
+  background: var(--panel); border: 1.5px solid var(--entrada); border-radius: 12px; padding: 22px 18px; }
+#modo-recebimento.pedindo-nota > #tela-nota { display: flex; }
+.tela-nota .tn-titulo { font-size: 26px; font-weight: 900; letter-spacing: 1px; color: var(--entrada); }
+.tela-nota .tn-sub { font-size: 16px; color: var(--muted); text-align: center; }
+.tela-nota .tn-valor { min-width: 320px; min-height: 64px; padding: 8px 18px; border-radius: 10px;
+  background: var(--bg); border: 2px solid var(--border); font-family: 'IBM Plex Mono', monospace;
+  font-size: 40px; font-weight: 700; text-align: center; letter-spacing: 3px; }
+.tela-nota .tn-valor.vazio { color: var(--muted); font-size: 20px; letter-spacing: 0; line-height: 44px; }
+.tela-nota .tn-erro { min-height: 20px; color: var(--danger); font-weight: 800; font-size: 16px; }
+.tela-nota .tn-teclado { display: grid; grid-template-columns: repeat(3, 110px); gap: 10px; }
+.tela-nota .tn-tecla { height: 72px; border-radius: 10px; border: 1.5px solid var(--border);
+  background: var(--panel-hi); color: var(--text); font-size: 32px; font-weight: 800; cursor: pointer; }
+.tela-nota .tn-tecla:active { background: var(--entrada); color: var(--bg); }
+.tela-nota .tn-tecla.fn { font-size: 18px; color: var(--muted); }
+.tela-nota .tn-acoes { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.tela-nota .tn-btn { height: 64px; padding: 0 26px; border-radius: 10px; font-size: 20px; font-weight: 900;
+  cursor: pointer; border: 1.5px solid var(--border); background: var(--panel-hi); color: var(--text); }
+.tela-nota .tn-btn.ok { background: var(--entrada); color: var(--bg); border-color: var(--entrada); min-width: 240px; }
+.tela-nota .tn-btn.ok:disabled { opacity: .35; cursor: default; }
+.tela-nota .tn-btn.sem.armado { border-color: var(--warn); color: var(--warn); }
+.banner-recebimento .nf-chip { margin-left: 8px; padding: 2px 10px; border-radius: 8px; cursor: pointer;
+  border: 1.5px solid var(--entrada); color: var(--entrada); font-weight: 900; white-space: nowrap; }
+@media (max-width: 600px) {
+  .tela-nota .tn-valor { min-width: 0; width: 100%; font-size: 32px; }
+  .tela-nota .tn-teclado { grid-template-columns: repeat(3, 1fr); width: 100%; }
+  .tela-nota .tn-btn.ok { min-width: 0; flex: 1; }
+}
 </style>
 <!-- 25/11/2026 (Gustavo: "não tá legal de ver no android do TC60"): coletor
      TC60 do Bruno, 360×690 CSS, uma mão, luva às vezes. Só abaixo de 600 px e
@@ -1531,9 +1565,37 @@ body.modo-retorno #btn-corrigir { display: none; }
 
     <div class="modo-content" id="modo-recebimento">
 
+    <!-- 04/12/2026 (Gustavo): número da nota ANTES de pesar. Teclado na tela:
+         o Mini PC não tem teclado. Sem nota = carga que chegou sem nota. -->
+    <div class="tela-nota" id="tela-nota" role="dialog" aria-label="Número da nota">
+      <div class="tn-titulo">📄 NÚMERO DA NOTA</div>
+      <div class="tn-sub" id="tn-sub">Digite o número da nota fiscal desta carga antes de pesar.</div>
+      <div class="tn-valor vazio" id="tn-valor">toque nos números</div>
+      <div class="tn-erro" id="tn-erro"></div>
+      <div class="tn-teclado">
+        <button type="button" class="tn-tecla" onclick="teclaNota('1')">1</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('2')">2</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('3')">3</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('4')">4</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('5')">5</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('6')">6</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('7')">7</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('8')">8</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('9')">9</button>
+        <button type="button" class="tn-tecla fn" onclick="teclaNota('limpar')">Limpar</button>
+        <button type="button" class="tn-tecla" onclick="teclaNota('0')">0</button>
+        <button type="button" class="tn-tecla fn" onclick="teclaNota('apagar')">⌫</button>
+      </div>
+      <div class="tn-acoes">
+        <button type="button" class="tn-btn" id="tn-voltar" onclick="fecharTelaNota()" style="display:none">↩ Voltar</button>
+        <button type="button" class="tn-btn sem" id="tn-sem" onclick="semNota()">Sem nota</button>
+        <button type="button" class="tn-btn ok" id="tn-ok" onclick="confirmarNota()" disabled>CONTINUAR ➜</button>
+      </div>
+    </div>
+
     <div class="banner-recebimento" id="banner-receb">
       <span class="pulse"></span>
-      <span class="txt"><b>RECEBIMENTO EM ANDAMENTO</b> · Fornecedor travado: <b id="banner-forn">—</b></span>
+      <span class="txt"><b>RECEBIMENTO EM ANDAMENTO</b> · Fornecedor travado: <b id="banner-forn">—</b><span class="nf-chip" id="banner-nf" onclick="abrirTelaNota(true)" title="Corrigir o número da nota" style="display:none"></span></span>
       <span class="info" id="banner-stats">0 bipadas · 0,0 kg</span>
     </div>
 
@@ -2074,6 +2136,7 @@ function kgIndicadoDe(mat) {
 let estado = {
   modo: 'recebimento',          // 'recebimento' ou 'retorno'
   // — Recebimento —
+  notaFiscal: null,             // '12345' | 'SEM NOTA' | null (04/12/2026: pede antes de pesar)
   material: null, fornecedor: null, cor: null,
   pesoBruto: 0, tara: 0, qtdSacos: 0,
   compPesar: false,               // aditivo pesado na balança em vez de contar sacos (16/11/2026)
@@ -2133,11 +2196,13 @@ async function garantirSessao(tipo, fornecedor) {
     const r = await fetch(URL_SESSAO, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null) }),
+      body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null),
+                             nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null }),
     });
     const d = await r.json();
     if (!d.ok) throw new Error(d.erro || 'falha ao abrir sessão');
     estado[key] = d.sessao_id;
+    if (tipo === 'recebimento') limparNotaLocal();   // a nota agora mora na sessão
     // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
     // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
     // do "trocar", quem entrava trabalhava na sessão de outro sem a caixa.
@@ -2179,6 +2244,133 @@ async function enviarNaSessao(tipo, fornecedor, enviar) {
     d = await resp.json();
   }
   return { resp, d, sessaoId: sid };
+}
+
+// ─── NÚMERO DA NOTA (04/12/2026, desenho do Gustavo) ───
+// Recebimento sem nota não pesa: a tela da nota cobre o modo até o operador
+// digitar o número (ou tocar duas vezes em "Sem nota"). Antes da 1ª etiqueta
+// a nota fica no aparelho (localStorage, vale 12 h) e vai junto quando a
+// sessão abre; com a sessão aberta, a correção vai direto ao servidor.
+const CHAVE_NF_LOCAL = 'eko_nf_recebimento';
+const NF_LOCAL_VALE_MS = 12 * 60 * 60 * 1000;
+let _nfDigitando = '';
+let _nfEditando = false;
+let _semNotaArmado = false, _semNotaTimer = null;
+
+function lerNotaLocal() {
+  try {
+    const o = JSON.parse(localStorage.getItem(CHAVE_NF_LOCAL) || 'null');
+    if (o && o.nota && Date.now() - Number(o.em || 0) < NF_LOCAL_VALE_MS) return o.nota;
+  } catch (e) {}
+  return null;
+}
+function guardarNotaLocal(nota) {
+  try { localStorage.setItem(CHAVE_NF_LOCAL, JSON.stringify({ nota, em: Date.now() })); } catch (e) {}
+}
+function limparNotaLocal() { try { localStorage.removeItem(CHAVE_NF_LOCAL); } catch (e) {} }
+
+function erroNota(msg) { document.getElementById('tn-erro').textContent = msg || ''; }
+
+function desarmarSemNota() {
+  clearTimeout(_semNotaTimer);
+  _semNotaArmado = false;
+  const b = document.getElementById('tn-sem');
+  b.classList.remove('armado');
+  b.textContent = 'Sem nota';
+}
+
+function atualizarTelaNota() {
+  const pedir = (estado.modo === 'recebimento' && !estado.notaFiscal) || _nfEditando;
+  document.getElementById('modo-recebimento').classList.toggle('pedindo-nota', pedir);
+  const chip = document.getElementById('banner-nf');
+  if (estado.notaFiscal) { chip.textContent = EkoNota.rotulo(estado.notaFiscal) + ' ✎'; chip.style.display = ''; }
+  else chip.style.display = 'none';
+  const v = document.getElementById('tn-valor');
+  if (_nfDigitando) { v.textContent = _nfDigitando; v.classList.remove('vazio'); }
+  else { v.textContent = 'toque nos números'; v.classList.add('vazio'); }
+  document.getElementById('tn-ok').disabled = !_nfDigitando;
+  document.getElementById('tn-voltar').style.display = (_nfEditando && estado.notaFiscal) ? '' : 'none';
+  document.getElementById('tn-sub').textContent = _nfEditando && estado.notaFiscal
+    ? `Corrigir a nota (hoje: ${EkoNota.rotulo(estado.notaFiscal)})`
+    : 'Digite o número da nota fiscal desta carga antes de pesar.';
+}
+
+function teclaNota(t) {
+  _nfDigitando = EkoNota.aplicarTecla(_nfDigitando, t);
+  erroNota('');
+  desarmarSemNota();
+  beepCk();
+  atualizarTelaNota();
+}
+
+function abrirTelaNota(editar) {
+  _nfEditando = !!editar;
+  _nfDigitando = '';
+  erroNota('');
+  desarmarSemNota();
+  atualizarTelaNota();
+}
+function fecharTelaNota() {
+  _nfEditando = false;
+  _nfDigitando = '';
+  erroNota('');
+  desarmarSemNota();
+  atualizarTelaNota();
+}
+
+// Grava a nota: com sessão aberta no servidor (rota repete sem efeito);
+// sem sessão, no aparelho até a 1ª etiqueta abrir a sessão.
+let _nfGravando = false;
+async function confirmarNota(valor) {
+  if (_nfGravando) return false;                     // dois toques no CONTINUAR
+  const nf = EkoNota.normalizar(valor != null ? valor : _nfDigitando);
+  if (!nf.ok) { erroNota(nf.erro); beepWarn(); return false; }
+  const sid = estado.sessaoRecebimento;
+  _nfGravando = true;
+  try {
+    if (sid) {
+      let d;
+      try {
+        const r = await fetch(`${URL_SESSAO}/${sid}/nota-fiscal`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nota_fiscal: nf.nota }),
+        });
+        d = await r.json();
+      } catch (e) { erroNota('Sem conexão com o servidor — tente de novo'); beepErro(); return false; }
+      if (!d || !d.ok) { erroNota((d && d.erro) || 'Não deu para gravar a nota'); beepWarn(); return false; }
+    } else {
+      guardarNotaLocal(nf.nota);
+    }
+  } finally { _nfGravando = false; }
+  estado.notaFiscal = nf.nota;
+  _nfDigitando = ''; _nfEditando = false;
+  erroNota(''); desarmarSemNota();
+  beepOk();
+  showToast('ok', '📄', nf.nota === EkoNota.SEM_NOTA ? 'Recebimento SEM NOTA — pode pesar' : `${EkoNota.rotulo(nf.nota)} — pode pesar`);
+  atualizarEstadoBlocos();
+  return true;
+}
+
+// "Sem nota" pede dois toques (como o Cancelar): 1º arma, 2º grava.
+function semNota() {
+  if (!_semNotaArmado) {
+    _semNotaArmado = true;
+    const b = document.getElementById('tn-sem');
+    b.classList.add('armado');
+    b.textContent = 'Confirmar SEM NOTA?';
+    _semNotaTimer = setTimeout(desarmarSemNota, 4000);
+    beepWarn();
+    return;
+  }
+  desarmarSemNota();
+  confirmarNota(EkoNota.SEM_NOTA);
+}
+
+// Carga nova (finalizou ou cancelou): a próxima pede a nota de novo.
+function zerarNota() {
+  estado.notaFiscal = null;
+  limparNotaLocal();
+  _nfDigitando = ''; _nfEditando = false;
 }
 
 // Carrega SEQ inicial e estado do servidor
@@ -2377,9 +2569,9 @@ function atualizarEstadoBlocos() {
   const bipadas = estado.itens.filter(it => it.status === 'bipada' || it.status === 'consumida');
   const pendentes = estado.itens.filter(it => it.status === 'aguardando_bipe');
   const banner = document.getElementById('banner-receb');
-  if (estado.itens.length > 0) {
+  if (estado.itens.length > 0 || estado.notaFiscal) {
     banner.classList.add('ativo');
-    document.getElementById('banner-forn').textContent = estado.fornecedor.toUpperCase();
+    document.getElementById('banner-forn').textContent = estado.fornecedor ? estado.fornecedor.toUpperCase() : '—';
     const totalKg = bipadas.reduce((s, it) => s + it.peso, 0);
     let info = `${bipadas.length} ${bipadas.length === 1 ? 'bipada' : 'bipadas'} · ${totalKg.toFixed(1)} kg`;
     if (pendentes.length > 0) info += ` · ${pendentes.length} pendente${pendentes.length>1?'s':''}`;
@@ -2388,6 +2580,7 @@ function atualizarEstadoBlocos() {
     banner.classList.remove('ativo');
   }
 
+  atualizarTelaNota();
   atualizarEtiqueta();
   atualizarAcoes();
 }
@@ -2888,6 +3081,13 @@ async function imprimir() {
       };
     }
   } else {
+    // Sem a nota não pesa (04/12/2026): a tela da nota volta.
+    if (!estado.notaFiscal) {
+      atualizarTelaNota();
+      showToast('warn', '📄', 'Digite o número da nota antes de pesar');
+      beepWarn();
+      return;
+    }
     const comp = porSacosAgora();
     dadosImpr = {
       materialKey: estado.material,
@@ -3435,6 +3635,7 @@ function resetarRetornoCompleto() {
 }
 
 function resetarRecebimento() {
+  zerarNota();              // carga nova pede a nota fiscal de novo (04/12/2026)
   marcarVarredura(false);   // nova sessão começa sem a nota
   estado.material = null; estado.fornecedor = null; estado.cor = null;
   estado.pesoBruto = 0; estado.tara = 0; estado.qtdSacos = 0;
@@ -3665,6 +3866,7 @@ function trocarModo(novoModo) {
   // UI: conteúdo
   document.getElementById('modo-recebimento').style.display = novoModo === 'recebimento' ? 'flex' : 'none';
   document.getElementById('modo-retorno').style.display = novoModo === 'retorno' ? 'flex' : 'none';
+  atualizarTelaNota();
 
   // UI: breadcrumb
   document.getElementById('crumb-modo').textContent = novoModo === 'recebimento' ? 'Recebimento' : 'Retorno de Produção';
@@ -4427,6 +4629,9 @@ async function restaurarSessoesAbertas() {
       if (s.tipo === 'recebimento') {
         estado.sessaoRecebimento = s.id;
         estado.itens = itensTopo;
+        // Nota da sessão (04/12/2026). Sessão de antes da nota: a tela pede
+        // e grava nela pela rota /nota-fiscal.
+        estado.notaFiscal = s.nota_fiscal || null;
         temRec = true;
         if (itens.length > 0) {
           const primeiro = itens[0];   // mais antigo cronologicamente
@@ -4660,6 +4865,7 @@ let _telaIniciada = false;
 function iniciarTelaMP() {
   if (_telaIniciada) { mostrarResponsavel(); segurarLeitor(restaurarSessoesAbertas().then(conferirSessaoDeOutro)); return; }
   _telaIniciada = true;
+  estado.notaFiscal = lerNotaLocal();   // nota digitada antes da 1ª etiqueta (sessão aberta manda por cima)
   renderMateriais();
   atualizarEstadoBlocos();
   atualizarQtd();

@@ -83,6 +83,9 @@ def main():
                 for ch in PIN: pg.locator("#eko-kb button", has_text=ch).first.click()
                 pg.locator("#eko-kb button.ok").click(); pg.wait_for_timeout(1200)
             ok(not (pg.locator("#eko-acesso").count() and pg.locator("#eko-acesso").is_visible()), "senha aceita")
+            # Desde 04/12/2026 o recebimento pede a nota antes de pesar (nota_fiscal_tela.py testa a tela).
+            if pg.locator("#tela-nota").is_visible():
+                pg.evaluate("() => confirmarNota('123')"); pg.wait_for_timeout(400)
             # No frame (embed) o botão fica atrás do conteúdo; a tela já liga sozinha quando pode.
             pg.evaluate("() => { if (!bal_polling) return conectarBalanca(); }"); pg.wait_for_timeout(600)
 

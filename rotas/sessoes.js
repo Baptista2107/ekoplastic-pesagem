@@ -10,6 +10,7 @@ const {
 } = require('../lib/impressao');
 const { jsonErr, jsonOk, lerBodyJson, NAO_TRATADA } = require('../lib/http');
 const { enviarSessaoBling } = require('../lib/negocio');
+const { normalizarNotaFiscal } = require('../lib/nota-fiscal');
 
 // Devolve NAO_TRATADA quando nenhuma rota daqui atende o pedido.
 async function rotasSessoes(req, res, parsed, pathname) {
@@ -26,6 +27,15 @@ async function rotasSessoes(req, res, parsed, pathname) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.data_lancamento))) return jsonErr(res, 400, 'data_lancamento inválida (use AAAA-MM-DD)');
       dataLanc = String(body.data_lancamento);
     }
+    // Nota fiscal (04/12/2026): só no recebimento. A tela pede antes de pesar;
+    // sem o campo a sessão abre como antes (nota_fiscal NULL), e a tela pede
+    // a nota quando restaura uma sessão assim.
+    let notaFiscal = null;
+    if (body.tipo === 'recebimento' && body.nota_fiscal != null && body.nota_fiscal !== '') {
+      const nf = normalizarNotaFiscal(body.nota_fiscal);
+      if (!nf.ok) return jsonErr(res, 400, nf.erro);
+      notaFiscal = nf.nota;
+    }
     const info = dbStmts.abrirSessao.run(
       body.tipo,
       new Date().toISOString(),
@@ -34,8 +44,9 @@ async function rotasSessoes(req, res, parsed, pathname) {
       body.maquina      || null,
       body.turno_codigo || null,
       dataLanc,
+      notaFiscal,
     );
-    logI('sessao', `Aberta sessão #${info.lastInsertRowid} (${body.tipo}${body.turno_codigo ? ', turno=' + body.turno_codigo : ''}${body.operador ? ', op=' + body.operador : ''})`);
+    logI('sessao', `Aberta sessão #${info.lastInsertRowid} (${body.tipo}${body.turno_codigo ? ', turno=' + body.turno_codigo : ''}${body.operador ? ', op=' + body.operador : ''}${notaFiscal ? ', nota=' + notaFiscal : ''})`);
     return jsonOk(res, { sessao_id: info.lastInsertRowid });
   }
 
@@ -169,6 +180,44 @@ async function rotasSessoes(req, res, parsed, pathname) {
     }
     const blingResp = await enviarSessaoBling(id);
     return jsonOk(res, { sessao_id: id, totais: tot, pendentes_canceladas: pendentes.length, bling: blingResp, resumo });
+  }
+
+  // POST /sessoes/:id/nota-fiscal  { nota_fiscal: '12345' | 'SEM NOTA' }
+  // Grava ou corrige a nota do recebimento (04/12/2026). Recusa depois que o
+  // pedido foi ao Bling. Repetir com o mesmo número não muda nada.
+  if ((m = pathname.match(/^\/sessoes\/(\d+)\/nota-fiscal$/)) && req.method === 'POST') {
+    const id = parseInt(m[1]);
+    let body;
+    try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
+    const s = dbStmts.getSessao.get(id);
+    if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
+    if (s.tipo !== 'recebimento') return jsonErr(res, 400, 'Nota fiscal só no recebimento');
+    const nf = normalizarNotaFiscal(body && body.nota_fiscal);
+    if (!nf.ok) return jsonErr(res, 400, nf.erro);
+    const r = dbStmts.updNotaFiscal.run(nf.nota, id);
+    if (r.changes !== 1) return jsonErr(res, 409, 'Este recebimento já foi ao Bling — a nota não muda mais por aqui');
+    if (s.nota_fiscal !== nf.nota) logI('sessao', `Nota fiscal da sessão #${id}: ${s.nota_fiscal || '(vazia)'} → ${nf.nota}`);
+    return jsonOk(res, { sessao_id: id, nota_fiscal: nf.nota });
+  }
+
+  // POST /sessoes/:id/reimprimir-resumo
+  // 2ª via do resumo de uma sessão JÁ FINALIZADA (04/12/2026, botão da aba
+  // Entradas do painel). Mesmo papel do Finalizar, com "2a VIA" na linha da
+  // data. Sessão aberta: 409 (para ela existe o Relatório atual / PARCIAL).
+  if ((m = pathname.match(/^\/sessoes\/(\d+)\/reimprimir-resumo$/)) && req.method === 'POST') {
+    const id = parseInt(m[1]);
+    const s = dbStmts.getSessao.get(id);
+    if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
+    if (!s.fim) return jsonErr(res, 409, 'Sessão ainda aberta — use o Relatório atual');
+    const r = imprimirResumoSessao(s, { segundaVia: true });
+    if (!r || !r.ok) {
+      const msg = (r && r.motivo === 'sem_itens_bipados') ? 'Nenhum item bipado nesta sessão'
+                : (r && r.motivo === 'tipo_nao_aplicavel') ? 'Resumo não disponível para este tipo de sessão'
+                : 'Não foi possível imprimir o resumo';
+      return jsonErr(res, 400, msg);
+    }
+    logI('sessao', `Resumo 2ª via impresso (sessão #${id}, tipo ${s.tipo})`);
+    return jsonOk(res, { resumo: r, segunda_via: true });
   }
 
   // POST /sessoes/:id/reenviar-bling   body opcional: { forcar: true }

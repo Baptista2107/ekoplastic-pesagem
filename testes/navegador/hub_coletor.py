@@ -55,6 +55,10 @@ def senha(pg):
     if pg.locator("#eko-acesso").count() and pg.locator("#eko-acesso").is_visible():
         for ch in PIN: pg.locator("#eko-kb button", has_text=ch).first.click()
         pg.locator("#eko-kb button.ok").click(); pg.wait_for_timeout(1500)
+    # Desde 04/12/2026 o recebimento pede o número da nota antes de pesar
+    # (testes/navegador/nota_fiscal_tela.py testa essa tela). Aqui só passa.
+    if pg.locator("#tela-nota").count() and pg.locator("#tela-nota").is_visible():
+        pg.evaluate("() => confirmarNota('123')"); pg.wait_for_timeout(400)
     return not (pg.locator("#eko-acesso").count() and pg.locator("#eko-acesso").is_visible())
 
 def cabe(pg, nome):
