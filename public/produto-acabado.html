@@ -668,7 +668,7 @@ function selFormato(f) {
   // Trocou entre sacola de fardo e de milheiro: a cor e a quantidade não valem mais.
   if (ehMil(f) !== !!state.quickMil) {
     state.cor = null; document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
-    setFardos(0);
+    setFardos(0); document.getElementById('mil-kg').value = '';
   }
   state.formato = f;
   document.querySelectorAll('.fmt-btn').forEach(e => e.classList.remove('selected'));

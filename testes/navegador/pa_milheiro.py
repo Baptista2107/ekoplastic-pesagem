@@ -13,6 +13,8 @@ de verdade com banco temporário e dirige a tela a 360 x 690 (TC60):
      escolher cor e fardos), e o lançamento de fardos sai normal;
   4. o inverso: P1 50x60 Preta 100 → P2 → 38 × 48: a cor da casa e os 100
      fardos não viram "100 milheiros";
+  4b. kg digitado no milheiro, troca para 30 × 40 na mesma P2 e volta: o kg
+     some (não vai parar no próximo milheiro);
   5. nada passa da largura; sem erro de JS.
 Sai 1 se falhar.
 
@@ -117,6 +119,11 @@ try:
         prev = pg.locator("#preview").inner_text()
         ok(not botao() and "100" not in prev, "P1 Preta 100 fardos → P2 38 × 48: não vira 100 milheiros", prev)
 
+        # 4b. kg do milheiro não sobra na troca de formato na mesma máquina
+        pg.locator("#cor-MILPT").click(); pg.evaluate("setFardos(10)"); pg.locator("#mil-kg").fill("12,5")
+        pg.locator("[id='fmt-30x40']").click(); pg.locator("[id='fmt-38x48']").click()
+        ok(pg.locator("#mil-kg").input_value() == "", "kg do milheiro some ao trocar 38x48 → 30x40 → 38x48",
+           pg.locator("#mil-kg").input_value())
         ok(pg.evaluate("document.documentElement.scrollWidth") <= 360, "nada passa da largura (360)")
         ok(not erros, f"sem erro de JS: {erros}")
         pg.screenshot(path=str(tmp.parent / "pa_milheiro_360.png"))
