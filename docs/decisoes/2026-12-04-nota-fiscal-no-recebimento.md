@@ -79,6 +79,20 @@ vem a tela de pesagem de sempre.
   etiqueta é largada, a nota é pedida de novo e a restauração a cancela.
   Teclado USB com Enter na tela da nota não vale mais (o Mini PC e o TC60
   não têm teclado físico; o número vai pelos botões).
+- **Revisão do d08b0bd (04/12):** troca de pessoa com a 1ª impressão da
+  anterior EM VOO: a pessoa nova pegava a sessão sem a caixa "sessão de
+  outro" e podia gravar a nota dela na etiqueta da anterior. Agora a troca
+  espera o envio em voo terminar (sem teto) antes de largar a sessão e
+  pedir a nota; o operador da sessão é o de quem abriu (fotografado antes
+  do fetch); e a restauração não cancela a sessão que esta tela usa agora.
+  Ficou de fora, por já existir antes da nota: retorno com sessão vazia e
+  cancelamento que falha na troca de pessoa (F4); restauração que cancela
+  a sessão vazia no servidor com lista local cheia, e outro aparelho que
+  cancela a sessão vazia deste (F5).
+- **Teste de tela instável com a VPS carregada (carga 6-7):** em 4 rodadas
+  completas do nota_fiscal_tela.py, 2 verdes; as outras caíram em pontos
+  diferentes a cada vez (verificações que passavam sempre). Não roda no
+  pre-push. Rodar com a máquina calma antes de concluir algo pela falha.
 - **Chave digitada** não existe: 44 números no teclado da tela é pesado e
   fácil de errar. Ou bipa, ou digita só o número.
 - **O que a chave NÃO tem:** peso, valor, itens, data exata (só o mês) e o

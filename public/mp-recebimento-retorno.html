@@ -2204,12 +2204,13 @@ function garantirSessao(tipo, fornecedor) {
   if (voo[tipo]) return voo[tipo];
   const erros = garantirSessao.erro || (garantirSessao.erro = {});
   erros[tipo] = null;
+  const operador = window.EKO_RESPONSAVEL || null;   // quem abriu, não quem está agora
   const p = (async () => {
     try {
       const r = await fetch(URL_SESSAO, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null),
+        body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador,
                                nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null,
                                nota_chave:  tipo === 'recebimento' ? (estado.notaChave || null) : null }),
       });
@@ -2221,7 +2222,7 @@ function garantirSessao(tipo, fornecedor) {
       // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
       // do "trocar", quem entrava trabalhava na sessão de outro sem a caixa.
       estado.sessaoInfo = estado.sessaoInfo || {};
-      estado.sessaoInfo[tipo] = { operador: window.EKO_RESPONSAVEL || null, inicio: new Date().toISOString(), itens: 0 };
+      estado.sessaoInfo[tipo] = { operador, inicio: new Date().toISOString(), itens: 0 };
       console.log(`Sessão ${tipo} aberta: #${d.sessao_id}`);
       return d.sessao_id;
     } catch(e) {
@@ -2247,32 +2248,43 @@ function semSessao(tipo) {
   return e;
 }
 async function enviarNaSessao(tipo, fornecedor, enviar) {
-  const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
-  let sid = await garantirSessao(tipo, fornecedor);
-  // Sem sessão o item nunca iria ao Bling: não envia (5ª revisão, item e).
-  if (!sid) throw semSessao(tipo);
-  let resp = await enviar(sid);
-  let d = await resp.json();
-  if (resp.status === 409 && d && d.sessao_fechada) {
-    // Recebimento: a nota desta tela era da carga fechada — não reabre com
-    // ela (revisão de 04/12). Nada foi impresso; pede a nota da carga nova.
-    if (tipo === 'recebimento') {
-      cargaFechadaEmOutroAparelho();
-      const err = new Error(MSG_CARGA_FECHADA);
-      err.recusa = true;
-      throw err;
-    }
-    showToast('warn', '↩', `A sessão #${sid} já tinha sido fechada — começando uma nova`, 5000);
-    estado[key] = null;
-    if (tipo === 'retorno') estado.retItens = []; else estado.itens = [];
-    try { renderHistorico(); atualizarBadgesPai(); } catch (e) {}
-    sid = await garantirSessao(tipo, fornecedor);
-    // Sem sessão nova não repete: o item sairia sem sessão e nunca iria ao Bling.
+  // Envio em voo fica em enviarNaSessao.emVoo[tipo]: a troca de pessoa
+  // espera por ele antes de largar a sessão e pedir a nota (revisão do
+  // d08b0bd: a etiqueta da pessoa anterior ia com a nota da seguinte).
+  const voo = enviarNaSessao.emVoo || (enviarNaSessao.emVoo = {});
+  let soltar; const marca = new Promise(ok => { soltar = ok; });
+  voo[tipo] = marca;
+  try {
+    const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
+    let sid = await garantirSessao(tipo, fornecedor);
+    // Sem sessão o item nunca iria ao Bling: não envia (5ª revisão, item e).
     if (!sid) throw semSessao(tipo);
-    resp = await enviar(sid);
-    d = await resp.json();
+    let resp = await enviar(sid);
+    let d = await resp.json();
+    if (resp.status === 409 && d && d.sessao_fechada) {
+      // Recebimento: a nota desta tela era da carga fechada — não reabre com
+      // ela (revisão de 04/12). Nada foi impresso; pede a nota da carga nova.
+      if (tipo === 'recebimento') {
+        cargaFechadaEmOutroAparelho();
+        const err = new Error(MSG_CARGA_FECHADA);
+        err.recusa = true;
+        throw err;
+      }
+      showToast('warn', '↩', `A sessão #${sid} já tinha sido fechada — começando uma nova`, 5000);
+      estado[key] = null;
+      if (tipo === 'retorno') estado.retItens = []; else estado.itens = [];
+      try { renderHistorico(); atualizarBadgesPai(); } catch (e) {}
+      sid = await garantirSessao(tipo, fornecedor);
+      // Sem sessão nova não repete: o item sairia sem sessão e nunca iria ao Bling.
+      if (!sid) throw semSessao(tipo);
+      resp = await enviar(sid);
+      d = await resp.json();
+    }
+    return { resp, d, sessaoId: sid };
+  } finally {
+    soltar();
+    if (voo[tipo] === marca) delete voo[tipo];
   }
-  return { resp, d, sessaoId: sid };
 }
 
 // ─── NÚMERO DA NOTA (04/12/2026, desenho do Gustavo) ───
@@ -4681,8 +4693,12 @@ async function restaurarSessoesAbertas() {
       // (Sessão vazia JÁ aberta desta tela continua sendo cancelada: pulá-la
       // deixava outra pessoa pesar nela com a nota e o nome da anterior —
       // revisão do bcfbc36.)
+      // Idem a sessão que ESTA tela usa agora (a impressão pode estar a
+      // caminho): a troca de pessoa a solta ANTES de restaurar quando está
+      // vazia, então quem chega nunca herda uma sessão vazia da anterior.
       if ((!s.etiquetas || s.etiquetas.length === 0) && s.tipo === 'recebimento' &&
-          typeof garantirSessao === 'function' && garantirSessao.abrindo && garantirSessao.abrindo.recebimento) continue;
+          ((typeof garantirSessao === 'function' && garantirSessao.abrindo && garantirSessao.abrindo.recebimento) ||
+           Number(s.id) === Number(estado.sessaoRecebimento))) continue;
       if (!s.etiquetas || s.etiquetas.length === 0) {
         try { await fetch(`${URL_SESSAO}/${s.id}/cancelar`, { method: 'POST' }); } catch(e) {}
         orfasCanceladas++;
@@ -4961,17 +4977,31 @@ function segurarLeitor(p) {
   const seguro = (window.EkoAcesso && EkoAcesso.segurar) ? EkoAcesso.segurar(p) : p;
   return seguro.catch(e => console.warn('Restaurar/conferir sessão:', e && e.message));
 }
+// Outra pessoa entrou (2ª entrada na tela). Nota digitada sem nenhuma
+// etiqueta impressa era da pessoa/carga anterior (revisão de 04/12) — pede
+// de novo. Sessão desta tela ainda sem etiqueta (1ª impressão recusada)
+// também é da anterior: larga aqui; a restauração a cancela como órfã
+// (revisão do bcfbc36). Impressão em voo: espera terminar e um
+// ciclo para o imprimir() pôr a etiqueta na lista antes de decidir
+// (revisão do d08b0bd). Chamada só dentro de segurarLeitor (iniciarTelaMP;
+// testes/pin-por-frame.js F5 confere).
+async function trocouDePessoa() {
+  const emVoo = enviarNaSessao.emVoo && enviarNaSessao.emVoo.recebimento;
+  // Sem teto (revisão do ca0bb1c): desistir antes deixava a etiqueta da
+  // anterior sair depois na sessão dela com a nota da seguinte. O envio
+  // sempre termina (sucesso ou erro: try/finally em enviarNaSessao).
+  if (emVoo) await emVoo;
+  await new Promise(ok => setTimeout(ok, 0));
+  if (estado.sessaoRecebimento && !estado.itens.length) estado.sessaoRecebimento = null;
+  if (!estado.sessaoRecebimento) { zerarNota(); atualizarEstadoBlocos(); }
+  return restaurarSessoesAbertas();
+}
 let _telaIniciada = false;
 function iniciarTelaMP() {
   if (_telaIniciada) {
-    // Outra pessoa entrou: nota digitada sem nenhuma etiqueta impressa era da
-    // pessoa/carga anterior (revisão de 04/12) — pede de novo. Sessão desta
-    // tela ainda sem etiqueta (1ª impressão recusada) também é da anterior:
-    // larga aqui; a restauração logo abaixo a cancela como órfã (revisão do
-    // bcfbc36: outra pessoa pesava nela com a nota e o nome da anterior).
-    if (estado.sessaoRecebimento && !estado.itens.length) estado.sessaoRecebimento = null;
-    if (!estado.sessaoRecebimento) { zerarNota(); atualizarEstadoBlocos(); }
-    mostrarResponsavel(); segurarLeitor(restaurarSessoesAbertas().then(conferirSessaoDeOutro)); return;
+    mostrarResponsavel();
+    segurarLeitor(trocouDePessoa().then(conferirSessaoDeOutro));
+    return;
   }
   _telaIniciada = true;
   renderMateriais();

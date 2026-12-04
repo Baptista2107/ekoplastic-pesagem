@@ -448,6 +448,17 @@ async function testeFrameVivo() {
     const seguras = (corpo.match(new RegExp('segurarLeitor\\((inicializarServidor\\(\\)[\\s\\S]*?)?' + restaura + '\\(\\)', 'g')) || []).length;
     ok(chamadas > 0 && chamadas === seguras, `F5: ${arq} restaura a sessão SEMPRE com o leitor seguro (${seguras} de ${chamadas})`);
   }
+  // Troca de pessoa no Recebimento (04/12/2026): trocouDePessoa() restaura
+  // por dentro, então toda chamada dela também tem de estar segura.
+  {
+    const html = fs.readFileSync(path.join(PUBLIC, 'mp-recebimento-retorno.html'), 'utf8');
+    const ini = extrairFuncao(html, 'iniciarTelaMP');
+    const troca = extrairFuncao(html, 'trocouDePessoa');
+    const chamadas = (html.match(/(?<!function )trocouDePessoa\(\)/g) || []).length;   // sem a definição
+    const seguras = (ini.match(/segurarLeitor\(trocouDePessoa\(\)/g) || []).length;
+    ok(/restaurarSessoesAbertas\(\)/.test(troca) && chamadas === seguras && seguras > 0,
+       `F5: troca de pessoa restaura SEMPRE com o leitor seguro (${seguras} de ${chamadas})`);
+  }
 
   // F6: Recebimento/Retorno — "Encerrar a de X" pede confirmação antes de ir ao Bling.
   for (const aba of ['recebimento', 'retorno']) {

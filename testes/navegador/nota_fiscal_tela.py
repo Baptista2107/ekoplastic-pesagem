@@ -58,9 +58,12 @@ def sessao_rec(base):
     return s[0] if s else None
 
 
-def senha(pg):
+PIN2 = "5926"   # 2ª pessoa (troca de responsável)
+
+
+def senha(pg, pin=PIN):
     if pg.locator("#eko-acesso").count() and pg.locator("#eko-acesso").is_visible():
-        for ch in PIN:
+        for ch in pin:
             pg.locator("#eko-kb button", has_text=ch).first.click()
         pg.locator("#eko-kb button.ok").click()
         pg.wait_for_timeout(1200)
@@ -335,11 +338,46 @@ def rodar(pw, base, nome, viewport):
     for rota, resp in voo:
         rota.fulfill(response=resp)
     pg.unroute("**/sessoes")
-    pg.wait_for_timeout(2500)
+    # Espera a PRÓPRIA impressão da página terminar (teto 15 s), não um tempo
+    # fixo: com a máquina carregada a espera fixa às vezes não bastava.
+    pg.evaluate("() => Promise.race([window._imp, new Promise(ok => setTimeout(ok, 15000))])")
+    pg.wait_for_timeout(300)
     s = sessao_rec(base)
     ok(len(voo) == 1 and s and len(s.get("etiquetas") or []) == 1,
        "sessão em voo não é cancelada pela lista de abertas; a etiqueta sai nela",
-       (len(voo), s and len(s.get("etiquetas") or [])))
+       (len(voo), s and len(s.get("etiquetas") or []), pg.locator("#toast-txt").inner_text(),
+        pg.evaluate("() => [estado.sessaoRecebimento, estado.itens.length, estado.notaFiscal, !!(EkoAcesso.bloqueando && EkoAcesso.bloqueando())]")))
+    if s:
+        req(base, f"/sessoes/{s['id']}/cancelar", {})
+
+    # outra pessoa entra com a 1ª impressão da anterior em voo (revisão do
+    # d08b0bd): a etiqueta fica na sessão da anterior, com a nota dela, e a
+    # pessoa nova vê a caixa "sessão de outro" — nunca grava a nota dela ali
+    entrar(pg, base)
+    bipar(pg, CHAVE)
+    voo2 = []
+    pg.route("**/sessoes", lambda rota: voo2.append(rota) if rota.request.method == "POST" else rota.continue_())
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); window._imp = imprimir(); }")
+    for _ in range(30):
+        if voo2:
+            break
+        pg.wait_for_timeout(100)
+    pg.evaluate("() => EkoAcesso.encerrar(CHAVE_PIN)"); pg.wait_for_timeout(600); senha(pg, PIN2)
+    for r in voo2:
+        r.continue_()
+    pg.unroute("**/sessoes")
+    pg.wait_for_timeout(3000)
+    s = sessao_rec(base)
+    ok(len(voo2) == 1 and s and s.get("operador") == "TESTE NOTA" and s.get("nota_fiscal") == "1352906"
+       and len(s.get("etiquetas") or []) == 1,
+       "troca com a abertura em voo: a etiqueta fica na sessão da anterior, com a nota dela",
+       s and (s.get("operador"), s.get("nota_fiscal"), len(s.get("etiquetas") or [])))
+    ok(pg.evaluate("() => (estado.sessaoInfo.recebimento || {}).operador") == "TESTE NOTA"
+       and pg.evaluate("() => !!(EkoAcesso.bloqueando && EkoAcesso.bloqueando())"),
+       "a pessoa nova vê a caixa da sessão de outro",
+       pg.evaluate("() => (estado.sessaoInfo.recebimento || {}).operador"))
     if s:
         req(base, f"/sessoes/{s['id']}/cancelar", {})
     # recusa do recebimento não aparece no retorno
@@ -371,6 +409,7 @@ def main():
                 pass
             time.sleep(0.2)
         req(base, "/colaboradores/salvar", {"nome": "TESTE NOTA", "pin": PIN, "telas": ["mp"]})
+        req(base, "/colaboradores/salvar", {"nome": "OUTRA PESSOA", "pin": PIN2, "telas": ["mp"]})
         with sync_playwright() as pw:
             rodar(pw, base, "Mini PC", {"width": 1366, "height": 768})
             rodar(pw, base, "Coletor TC60", {"width": 360, "height": 640})
