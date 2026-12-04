@@ -148,8 +148,10 @@ r = esc(mudJs([3, 1]), listada());
 ok(!r.tudo && igual(r.testes, ['t1.js', 't10.js', 't2.js']), 'mas quem copia a pasta continua entrando junto (lib/a.js mudado → t1, t2 e t10)', r);
 r = esc([{ p: 'docs/novo.md', status: 'A', pedacos: [] }], listada());
 ok(!r.tudo && igual(r.testes, ['t9.js']), 'documento novo numa pasta listada → quem lista, sem suíte inteira', r);
-r = esc([{ p: 'lib/a.js', status: 'M', pedacos: [] }]);
-ok(!!r.tudo, '.js mudado sem nenhum pedaço lido do diff (cor do git, só permissão) → suíte inteira', r);
+{ const m = mapaBase(); m.abertos['lib/a.js'] = [5];        // alguém também LÊ o lib/a.js como texto
+  r = esc([{ p: 'lib/a.js', status: 'M', pedacos: [] }], m);
+  ok(!!r.tudo && /não li os trechos/.test(r.tudo),
+     '.js mudado sem nenhum pedaço lido do diff (cor do git, só permissão) → suíte inteira, mesmo com quem o abre como texto', r); }
 r = esc([{ p: 'lib/a.js', status: 'D', pedacos: [] }]);
 ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']), '.js apagado → todos que o carregavam', r);
 
@@ -163,6 +165,18 @@ console.log('\n[1b] medição: cobertura que não deu para ler');
   const d = M.digerir({ pasta, cov, reg, raiz: ROOT, teste: 'nao-existe.js' }, 1, new Map());
   ok(d.incompleto.length === 1 && /^4242 /.test(d.incompleto[0]),
      'processo cuja cobertura estava sendo gravada (JSON pela metade) → teste "incompleto" (roda sempre)', d.incompleto);
+}
+{ // o SIGUSR2 (v8.takeCoverage) grava um arquivo e ZERA os contadores: um
+  // arquivo bom e o final pela metade, do mesmo pid, ainda é medição incompleta
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'eko_dig_'));
+  const cov = path.join(pasta, 'cov'), reg = path.join(pasta, 'reg');
+  fs.mkdirSync(cov); fs.mkdirSync(reg);
+  fs.writeFileSync(path.join(reg, 'vivo-4343'), 'server.js');
+  fs.writeFileSync(path.join(cov, 'coverage-4343-1-0.json'), '{"result":[]}');
+  fs.writeFileSync(path.join(cov, 'coverage-4343-2-0.json'), '{"result":[{"url":"file:///x/lib/a.js","functions":[');
+  const d = M.digerir({ pasta, cov, reg, raiz: ROOT, teste: 'nao-existe.js' }, 1, new Map());
+  ok(d.incompleto.length === 1 && /^4343 /.test(d.incompleto[0]),
+     'mesmo pid com um arquivo de cobertura bom e outro pela metade → "incompleto"', d.incompleto);
 }
 
 console.log('\n[2] conferência depois da área');
@@ -325,6 +339,17 @@ try {
   ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… rodou os 5');
   escrever('tools/mapa-testes.js', ler('tools/mapa-testes.js').replace('if (ehInfra(p) && false) return TUDO(', 'if (ehInfra(p)) return TUDO('));
   commit('mapa-testes.js de volta'); push(); rodaram();
+
+  // a marca de "já aprovado" também é perguntada ao código do commit que
+  // sobe: se o push mexe na infraestrutura, o bash nem pergunta
+  escrever('testes/_aprovados.js', ler('testes/_aprovados.js').replace('const quando = jaAprovado(commit);', 'const quando = new Date();'));
+  commit('_aprovados.js que aprova qualquer árvore');
+  x = push();
+  ok(x.rc === 0 && !/ja aprovado/.test(x.out) && /suíte INTEIRA \(mudou a infraestrutura dos testes desde [0-9a-f]{7}: testes\/_aprovados\.js\)/.test(x.out),
+     'commit que estraga o _aprovados.js → não pergunta "já aprovado", roda a suíte inteira', x.out);
+  ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… rodou os 5');
+  escrever('testes/_aprovados.js', ler('testes/_aprovados.js').replace('const quando = new Date();', 'const quando = jaAprovado(commit);'));
+  commit('_aprovados.js de volta'); push(); rodaram();
 
   escrever('testes/rodar-todos.js', ler('testes/rodar-todos.js') + '\n// mexido\n'); commit('infra');
   const antes = mapas();

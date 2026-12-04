@@ -163,14 +163,15 @@ function digerir(med, segundos, arquivosVersionados) {
   };
   const d = { teste, s: Math.round(segundos * 10) / 10, incompleto: [], programas: [],
               arquivos: {}, A: [], D: [], C: [], M: [] };
-  const pidsComCobertura = new Set();
+  const pidsComCobertura = new Set(), pidsIlegiveis = new Set();
   for (const f of fs.readdirSync(cov)) {
     const m = f.match(/^coverage-(\d+)-/);
     if (!m) continue;
     let j;
-    // JSON que não deu para ler (o processo ainda gravava): o pid fica SEM
-    // cobertura → o teste vira "incompleto" e roda sempre (revisor de 04/12)
-    try { j = JSON.parse(fs.readFileSync(path.join(cov, f), 'utf8')); } catch (e) { continue; }
+    // JSON que não deu para ler (o processo ainda gravava): o pid conta como
+    // SEM cobertura, mesmo com outro arquivo bom (o SIGUSR2 grava um e zera
+    // os contadores) → o teste vira "incompleto" e roda sempre (revisores de 04/12)
+    try { j = JSON.parse(fs.readFileSync(path.join(cov, f), 'utf8')); } catch (e) { pidsIlegiveis.add(m[1]); continue; }
     pidsComCobertura.add(m[1]);
     for (const s of j.result || []) {
       if (!s.url || !s.url.startsWith('file://')) continue;
@@ -190,7 +191,7 @@ function digerir(med, segundos, arquivosVersionados) {
   for (const f of fs.readdirSync(reg)) {
     let m = f.match(/^vivo-(\d+)$/);
     if (m) {
-      if (!pidsComCobertura.has(m[1])) {
+      if (!pidsComCobertura.has(m[1]) || pidsIlegiveis.has(m[1])) {
         let cmd = ''; try { cmd = fs.readFileSync(path.join(reg, f), 'utf8'); } catch (e) {}
         d.incompleto.push(`${m[1]} ${cmd}`.slice(0, 200));
       }
