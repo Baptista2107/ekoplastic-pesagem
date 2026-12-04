@@ -4676,10 +4676,13 @@ async function restaurarSessoesAbertas() {
 
       // Sessão órfã: aberta mas sem itens ativos (todos excluídos/cancelados).
       // Não dá pra "retomar" o nada — cancela pra sumir o "em andamento".
-      // A sessão que ESTA tela acabou de abrir (impressão em andamento ou que
-      // falhou antes da etiqueta) não é órfã: cancelar faria a próxima
-      // impressão perder a nota com "fechado em outro aparelho".
-      if ((!s.etiquetas || s.etiquetas.length === 0) && Number(s.id) === Number(estado.sessaoRecebimento)) continue;
+      // Abertura em voo nesta tela (o servidor já criou, a resposta ainda não
+      // chegou): não é órfã — cancelar faria a 1ª etiqueta levar 409.
+      // (Sessão vazia JÁ aberta desta tela continua sendo cancelada: pulá-la
+      // deixava outra pessoa pesar nela com a nota e o nome da anterior —
+      // revisão do bcfbc36.)
+      if ((!s.etiquetas || s.etiquetas.length === 0) && s.tipo === 'recebimento' &&
+          typeof garantirSessao === 'function' && garantirSessao.abrindo && garantirSessao.abrindo.recebimento) continue;
       if (!s.etiquetas || s.etiquetas.length === 0) {
         try { await fetch(`${URL_SESSAO}/${s.id}/cancelar`, { method: 'POST' }); } catch(e) {}
         orfasCanceladas++;
@@ -4962,7 +4965,11 @@ let _telaIniciada = false;
 function iniciarTelaMP() {
   if (_telaIniciada) {
     // Outra pessoa entrou: nota digitada sem nenhuma etiqueta impressa era da
-    // pessoa/carga anterior (revisão de 04/12) — pede de novo.
+    // pessoa/carga anterior (revisão de 04/12) — pede de novo. Sessão desta
+    // tela ainda sem etiqueta (1ª impressão recusada) também é da anterior:
+    // larga aqui; a restauração logo abaixo a cancela como órfã (revisão do
+    // bcfbc36: outra pessoa pesava nela com a nota e o nome da anterior).
+    if (estado.sessaoRecebimento && !estado.itens.length) estado.sessaoRecebimento = null;
     if (!estado.sessaoRecebimento) { zerarNota(); atualizarEstadoBlocos(); }
     mostrarResponsavel(); segurarLeitor(restaurarSessoesAbertas().then(conferirSessaoDeOutro)); return;
   }

@@ -288,9 +288,60 @@ def rodar(pw, base, nome, viewport):
     ok(res is False and "Ainda abrindo" in pg.locator("#tn-erro").inner_text() + pg.locator("body").inner_text(),
        "servidor mudo: a correção da nota desiste em 8 s e diz por quê", res)
     for r in mudos:
-        r.fulfill(status=500, content_type="application/json", body='{"ok":false,"erro":"x"}')
+        r.continue_()
     pg.unroute("**/sessoes")
-    pg.wait_for_timeout(800)
+    pg.wait_for_timeout(2500)
+    pg.evaluate("() => confirmarNota('888')"); pg.wait_for_timeout(500)
+    s = sessao_rec(base)
+    ok(s and s.get("nota_fiscal") == "888", "depois do teto, a nova tentativa grava a nota no servidor", s and s.get("nota_fiscal"))
+    if s:
+        req(base, f"/sessoes/{s['id']}/cancelar", {})
+
+    # 1ª impressão recusada (sessão aberta, sem etiqueta) e outra pessoa entra:
+    # não pode pesar na sessão da anterior com a nota dela (revisão do bcfbc36)
+    entrar(pg, base)
+    bipar(pg, CHAVE)
+    pg.route("**/print/etiqueta", lambda rota: rota.fulfill(status=409, content_type="application/json",
+             body='{"ok":false,"erro":"recusado no teste"}'))
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); return imprimir(); }"); pg.wait_for_timeout(1500)
+    pg.unroute("**/print/etiqueta")
+    sv = sessao_rec(base)
+    ok(sv and not sv.get("etiquetas"), "impressão recusada: ficou sessão aberta sem etiqueta (o caso existe)", sv and sv.get("id"))
+    pg.evaluate("() => iniciarTelaMP()"); pg.wait_for_timeout(800); senha(pg); pg.wait_for_timeout(800)
+    ok(pg.locator("#tela-nota").is_visible() and not pg.evaluate("() => estado.sessaoRecebimento"),
+       "outra pessoa entrou: pede a nota de novo e larga a sessão vazia")
+    ok(sessao_rec(base) is None, "e a sessão vazia da anterior foi cancelada")
+
+    # servidor já criou a sessão, resposta ainda a caminho, e a lista de
+    # abertas chega nesse meio: não cancela a sessão em voo
+    bipar(pg, CHAVE)
+    voo = []
+    def segura(rota):
+        if rota.request.method == "POST":
+            voo.append((rota, rota.fetch()))
+        else:
+            rota.continue_()
+    pg.route("**/sessoes", segura)
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); window._imp = imprimir(); }")
+    for _ in range(30):
+        if voo:
+            break
+        pg.wait_for_timeout(100)
+    pg.evaluate("() => restaurarSessoesAbertas()"); pg.wait_for_timeout(500)
+    for rota, resp in voo:
+        rota.fulfill(response=resp)
+    pg.unroute("**/sessoes")
+    pg.wait_for_timeout(2500)
+    s = sessao_rec(base)
+    ok(len(voo) == 1 and s and len(s.get("etiquetas") or []) == 1,
+       "sessão em voo não é cancelada pela lista de abertas; a etiqueta sai nela",
+       (len(voo), s and len(s.get("etiquetas") or [])))
+    if s:
+        req(base, f"/sessoes/{s['id']}/cancelar", {})
     # recusa do recebimento não aparece no retorno
     msgs = pg.evaluate("""() => { garantirSessao.erro = { recebimento: 'nota recusada' };
         return [semSessao('recebimento').message, semSessao('retorno').message]; }""")
