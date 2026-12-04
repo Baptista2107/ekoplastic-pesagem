@@ -277,6 +277,22 @@ async function finalizar(sid) {
     ok(/RESUMO RECEBIMENTO - PARCIAL/.test(epl4) && mx && Number(mx[1]) >= 30 + 28 * 16 && Number(mx[1]) + 12 * 16 <= 780,
        'NF começa depois do fim do título PARCIAL (≥478) e cabe na etiqueta (≤780)', mx && mx[0]);
     await req('POST', `/sessoes/${r8.sid}/cancelar`);
+
+    console.log('\n[10] Revisão do ad181c6: chave sem número, chave de outra nota, formatos');
+    const r9 = await recebimento({ nota_chave: CH });
+    const s9 = r9.sid && (await req('GET', `/sessoes/${r9.sid}`)).body.sessao;
+    ok(s9 && s9.nota_fiscal === '1352906' && s9.nota_chave === CH, 'só a chave: o número sai dela', s9 || r9.s.body);
+    if (r9.sid) {
+      const outraNf = await req('POST', `/sessoes/${r9.sid}/nota-fiscal`, { nota_fiscal: '5', nota_chave: CH });
+      ok(outraNf.status === 400 && /1352906/.test(outraNf.body.erro), '/nota-fiscal com chave de outra nota: 400', outraNf.body);
+      await req('POST', `/sessoes/${r9.sid}/cancelar`);
+    }
+    const soChaveRuim = await req('POST', '/sessoes', { tipo: 'recebimento', fornecedor: 'Cedro', nota_chave: CH.slice(0, 43) + '1' });
+    ok(soChaveRuim.status === 400 && /verificador/.test(soChaveRuim.body.erro), 'só a chave, com DV errado: 400', soChaveRuim.body);
+    ok(/45 algarismos/.test(tela.lerChave(CH + '0').erro || ''), '45 algarismos: recusa e diz quantos');
+    ok(!tela.lerChave(']C0' + CH).ok && !tela.lerChave(']C0' + CH).pareceChave, 'prefixo do leitor (]C0): não é chave');
+    const zero = CH.slice(0, 25) + '000000000' + CH.slice(34, 43);
+    ok(/número de nota/.test(tela.lerChave(zero + tela.dvChave(zero)).erro || ''), 'chave com número 000000000: recusa');
   } catch (e) {
     falhou++;
     console.error('\n\x1b[31mERRO NO TESTE:\x1b[0m', e.stack || e.message);

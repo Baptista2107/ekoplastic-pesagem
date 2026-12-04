@@ -34,8 +34,9 @@ vem a tela de pesagem de sempre.
   tipo de entrada.
 - **Resumo**: `NF 12345` no canto do título, em todas as páginas.
 - **2ª via**: `POST /sessoes/:id/reimprimir-resumo` (só sessão finalizada;
-  sai com "2a VIA" e sem "PARCIAL"). O botão da aba Entradas chama essa rota
-  por ssh, a partir da VPS.
+  só recebimento; sai com "2a VIA", a data da carga e sem "PARCIAL"). O botão
+  da aba Entradas que chama essa rota por ssh está no ramo
+  `entradas-reimprimir-nf` do painel, ainda fora do ar.
 
 ## Decisões e por quê
 
@@ -60,6 +61,12 @@ vem a tela de pesagem de sempre.
   com a sessão aberta (`fim IS NULL`). A 2ª via sai com a data da carga.
   A NF na etiqueta é alinhada à direita (fonte 4 = 16 pontos por letra) para
   não encostar no "PARCIAL".
+- **Revisão do ad181c6 (04/12):** pelo leitor só vale a chave (número curto
+  lido por engano virava nota); o Enter do leitor não aperta mais o botão em
+  foco; o aviso com o CNPJ fica 6 s; a correção da nota durante a 1ª
+  impressão espera a sessão abrir; sessão fechada por fora zera a nota
+  também ao conferir as abertas e no bipe recusado; nota recusada pelo
+  servidor diz o motivo, não "conexão"; só a chave (sem número) vale.
 - **Chave digitada** não existe: 44 números no teclado da tela é pesado e
   fácil de errar. Ou bipa, ou digita só o número.
 - **O que a chave NÃO tem:** peso, valor, itens, data exata (só o mês) e o

@@ -32,7 +32,8 @@ async function rotasSessoes(req, res, parsed, pathname) {
     // a nota quando restaura uma sessão assim.
     // Chave bipada (nota_chave) só vale se for da mesma nota.
     let notaFiscal = null, notaChave = null;
-    if (body.tipo === 'recebimento' && body.nota_fiscal != null && body.nota_fiscal !== '') {
+    const temNota = v => v != null && v !== '';
+    if (body.tipo === 'recebimento' && (temNota(body.nota_fiscal) || temNota(body.nota_chave))) {
       const nf = conferirNotaEChave(body.nota_fiscal, body.nota_chave);
       if (!nf.ok) return jsonErr(res, 400, nf.erro);
       notaFiscal = nf.nota; notaChave = nf.chave;

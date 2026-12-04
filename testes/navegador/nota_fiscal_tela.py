@@ -15,7 +15,10 @@ TC60 (360x640):
      Bipe da DANFE (chave): NF e CNPJ; recarregar ou outra pessoa antes da
      1ª etiqueta pede de novo; carga fechada em outro aparelho não deixa a
      nota para a próxima; bipe de etiqueta/chave curta na tela avisa.
-  7. "Sem nota" só com dois toques.
+  7. "Sem nota" só com dois toques. Revisão do ad181c6: número curto pelo
+     leitor não vira nota; Enter do leitor não aperta tecla em foco; aviso
+     do CNPJ fica; onLeu (app do coletor); correção durante a 1ª impressão;
+     sessão fechada por fora zera a nota.
   8. Retorno nunca pede nota.
   9. TC60: o teclado cabe na largura (sem rolagem para o lado).
 
@@ -197,6 +200,54 @@ def rodar(pw, base, nome, viewport):
     s = sessao_rec(base)
     ok(s and s.get("nota_fiscal") == "SEM NOTA", "sessão nova com SEM NOTA", s and s.get("nota_fiscal"))
     req(base, f"/sessoes/{s['id']}/cancelar", {})
+
+    # 7b. revisão do ad181c6
+    entrar(pg, base)
+    ok(pg.locator("#tela-nota").is_visible(), "sessão cancelada por fora: recarregou e pede a nota")
+    bipar(pg, "12345")
+    ok(pg.locator("#tela-nota").is_visible() and "nos botões" in pg.locator("#tn-erro").inner_text(),
+       "número curto pelo leitor não vira nota", pg.locator("#tn-erro").inner_text())
+    # Enter do leitor com uma tecla da tela em foco (o toque deixa o foco no botão)
+    tecla(pg, "7"); tecla(pg, "⌫")
+    pg.locator("#tela-nota .tn-tecla", has_text="7").first.focus()
+    pg.keyboard.type(CHAVE, delay=5); pg.keyboard.press("Enter"); pg.wait_for_timeout(700)
+    ok(not pg.locator("#tela-nota").is_visible() and pg.evaluate("() => _nfDigitando") == "",
+       "Enter do leitor não aperta a tecla em foco", pg.evaluate("() => _nfDigitando"))
+    ok(pg.evaluate("() => document.getElementById('toast').classList.contains('ativo')"), "aviso do CNPJ ainda na tela")
+    pg.wait_for_timeout(3200)
+    ok(pg.evaluate("() => document.getElementById('toast').classList.contains('ativo')"),
+       "aviso do CNPJ fica mais que 2,5 s")
+    # app do coletor (onLeu) com a tela da nota aberta
+    entrar(pg, base)
+    pg.evaluate(f"() => onLeu('{CHAVE}')"); pg.wait_for_timeout(500)
+    ok(not pg.locator("#tela-nota").is_visible() and "NF 1.352.906" in pg.locator("#banner-nf").inner_text(),
+       "app do coletor: bipe da chave entra como nota")
+    # corrigir a nota durante a 1ª impressão: a sessão nasce com a nota nova
+    presos = []
+    pg.route("**/sessoes", lambda rota: presos.append(rota) if rota.request.method == "POST" else rota.continue_())
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); window._imp = imprimir(); }")
+    for _ in range(30):
+        if presos:
+            break
+        pg.wait_for_timeout(100)
+    pg.evaluate("() => { window._corr = confirmarNota('777'); }")
+    pg.wait_for_timeout(300)
+    for r in presos:
+        r.continue_()
+    pg.wait_for_timeout(2500)
+    pg.unroute("**/sessoes")
+    s = sessao_rec(base)
+    ok(s and s.get("nota_fiscal") == "777" and "NF 777" in pg.locator("#banner-nf").inner_text(),
+       "corrigiu durante a 1ª impressão: servidor e tela com 777",
+       (s and s.get("nota_fiscal"), pg.locator("#banner-nf").inner_text()))
+    # sessão fechada por fora, sem outra aberta: recarregar a lista zera a nota
+    if s:
+        req(base, f"/sessoes/{s['id']}/cancelar", {})
+    pg.evaluate("() => restaurarSessoesAbertas()"); pg.wait_for_timeout(800)
+    ok(pg.locator("#tela-nota").is_visible() and not pg.locator("#banner-nf").is_visible(),
+       "sessão fechada por fora: ao conferir as abertas, pede a nota de novo")
 
     # 9. largura
     larg = pg.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")

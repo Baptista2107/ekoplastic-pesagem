@@ -2190,9 +2190,22 @@ function gerarTokenMP() {
 }
 
 // Garante que existe uma sessão aberta pro modo atual. Cria se não tiver.
-async function garantirSessao(tipo, fornecedor) {
+// Abertura em voo fica em _sessaoAbrindo: a correção da nota espera por ela
+// (revisão do ad181c6: NF ✎ durante a 1ª impressão gravava só na tela e a
+// sessão nascia com a nota antiga).
+const _sessaoAbrindo = {};
+let _erroAbrirSessao = null;
+function garantirSessao(tipo, fornecedor) {
   const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
-  if (estado[key]) return estado[key];
+  if (estado[key]) return Promise.resolve(estado[key]);
+  if (_sessaoAbrindo[tipo]) return _sessaoAbrindo[tipo];
+  const p = _abrirSessao(tipo, fornecedor, key);
+  _sessaoAbrindo[tipo] = p;
+  p.finally(() => { if (_sessaoAbrindo[tipo] === p) delete _sessaoAbrindo[tipo]; });
+  return p;
+}
+async function _abrirSessao(tipo, fornecedor, key) {
+  _erroAbrirSessao = null;
   try {
     const r = await fetch(URL_SESSAO, {
       method: 'POST',
@@ -2202,7 +2215,8 @@ async function garantirSessao(tipo, fornecedor) {
                              nota_chave:  tipo === 'recebimento' ? (estado.notaChave || null) : null }),
     });
     const d = await r.json();
-    if (!d.ok) throw new Error(d.erro || 'falha ao abrir sessão');
+    // Recusa do servidor (ex.: nota recusada) diz o motivo, não "conexão".
+    if (!d.ok) { if (r.status === 400 && d.erro) _erroAbrirSessao = d.erro; throw new Error(d.erro || 'falha ao abrir sessão'); }
     estado[key] = d.sessao_id;
     // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
     // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
@@ -2222,7 +2236,9 @@ async function garantirSessao(tipo, fornecedor) {
 // revisão dos cartões), a lista local é de uma sessão que não existe mais:
 // zera, abre outra e repete UMA vez. enviar(sid) devolve o fetch.
 function semSessao() {
-  const e = new Error('não deu para abrir a sessão — nada foi gravado nem impresso; confira a conexão e tente de novo');
+  const e = new Error(_erroAbrirSessao
+    ? `o servidor recusou: ${_erroAbrirSessao} — nada foi gravado nem impresso`
+    : 'não deu para abrir a sessão — nada foi gravado nem impresso; confira a conexão e tente de novo');
   e.semSessao = true;
   return e;
 }
@@ -2280,17 +2296,17 @@ function cargaFechadaEmOutroAparelho() {
   zerarNota();
   try { renderHistorico(); atualizarBadgesPai(); atualizarEstadoBlocos(); } catch (e) {}
 }
-const MSG_CARGA_FECHADA = 'O recebimento anterior foi fechado em outro aparelho — digite a nota desta carga';
+const MSG_CARGA_FECHADA = 'O recebimento anterior foi fechado em outro aparelho — bipe ou digite a nota desta carga';
 
 // Bipe com a tela da nota aberta (leitor-teclado do Mini PC ou app do coletor).
 function lerBipeNota(raw) {
   const ch = EkoNota.lerChave(raw);
   if (ch.ok) { confirmarNota(ch.nota, ch.chave); return; }
   if (ch.pareceChave) { erroNota(ch.erro); beepErro(); return; }
-  // Teclado físico (coletor, teclado USB): número + Enter.
-  const nf = EkoNota.normalizar(raw);
-  if (nf.ok && nf.nota !== EkoNota.SEM_NOTA) { confirmarNota(nf.nota); return; }
-  erroNota('Isso não é o código da nota — bipe o código de barras da DANFE ou digite o número');
+  // Pelo leitor só vale a chave (revisão do ad181c6): número curto lido por
+  // engano (lote, etiqueta do fornecedor) viraria nota sem ninguém conferir.
+  // O número digitado entra pelos botões da tela.
+  erroNota('Isso não é o código da nota — bipe o código de barras da DANFE ou digite o número nos botões');
   beepWarn();
 }
 
@@ -2351,9 +2367,10 @@ async function confirmarNota(valor, chave) {
   if (_nfGravando) return false;                     // dois toques no CONTINUAR
   const nf = EkoNota.normalizar(valor != null ? valor : _nfDigitando);
   if (!nf.ok) { erroNota(nf.erro); beepWarn(); return false; }
-  const sid = estado.sessaoRecebimento;
   _nfGravando = true;
   try {
+    if (_sessaoAbrindo.recebimento) { try { await _sessaoAbrindo.recebimento; } catch (e) {} }
+    const sid = estado.sessaoRecebimento;
     if (sid) {
       let d;
       try {
@@ -3311,6 +3328,9 @@ window.addEventListener('keydown', (e) => {
 
   if (e.key === 'Enter') {
     if (bipeBuffer) {
+      // O Enter do leitor não pode "tocar" o botão que ficou em foco
+      // (revisão do ad181c6: IMPRIMIR/tecla da nota acionados pelo bipe).
+      e.preventDefault();
       processarBipeRaw(bipeBuffer);
       bipeBuffer = '';
     }
@@ -3466,6 +3486,7 @@ function bipar(seq, id) {
       // A sessão desta etiqueta já fechou: o bipe não vale (16/11/2026).
       item.status = 'aguardando_bipe'; item.horaBipe = null;
       renderHistorico(); atualizarEstadoBlocos();
+      if (estado.modo === 'recebimento' && estado.itens.includes(item)) cargaFechadaEmOutroAparelho();
       showToast('erro', '⛔', `${id} NÃO valeu: ${d.erro || 'a sessão já foi fechada'}`, 8000);
       beepErro();
     })
@@ -3874,13 +3895,13 @@ async function corrConfirmar() {
   } catch (e) { showToast('err', '✕', 'Erro: ' + e.message); document.getElementById('corr-ok').disabled = false; }
 }
 
-function showToast(tipo, ico, txt) {
+function showToast(tipo, ico, txt, ms) {
   const t = document.getElementById('toast');
   t.className = 'toast ' + tipo + ' ativo';
   document.getElementById('toast-ico').textContent = ico;
   document.getElementById('toast-txt').textContent = txt;
   clearTimeout(t._tm);
-  t._tm = setTimeout(() => t.classList.remove('ativo'), 2500);
+  t._tm = setTimeout(() => t.classList.remove('ativo'), ms || 2500);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -4622,6 +4643,11 @@ async function restaurarSessoesAbertas() {
     const d = await r.json();
     if (!d.ok || !d.sessoes) return;
     estado.sessaoInfo = {};   // resposta válida: só é dono quem tem sessão aberta
+    // A sessão desta tela não está mais aberta (fechada em outro aparelho):
+    // a nota e a lista eram dela — pede a nota da carga nova (revisão do ad181c6).
+    if (estado.sessaoRecebimento &&
+        !d.sessoes.some(s => s.tipo === 'recebimento' && Number(s.id) === Number(estado.sessaoRecebimento)))
+      cargaFechadaEmOutroAparelho();
     if (!d.sessoes.length) return;
 
     let temRec = false, temRet = false, orfasCanceladas = 0;
