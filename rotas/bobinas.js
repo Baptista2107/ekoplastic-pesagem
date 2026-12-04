@@ -8,7 +8,7 @@ const { configGet, configSet, db, dbStmts, makeTransaction } = require('../lib/d
 const { getToken, proxyChamada } = require('../lib/bling');
 const {
   assumirFormatoEscolhido, baixaBobinaNoBling, bobinaAbertaNa, clpSacoleiras, comoBobina, corPaDaBobina,
-  ehBobinaAD, ehBobinaCorte, formatoDaParte, lerParteDa, SQL_BOBINA_CORTE,
+  ehBobinaAD, ehBobinaCorte, formatoDaParte, lerParteDa, SQL_BOBINA_CORTE, txtQtd,
   cortandoSemBobina, devolverProximaBobina, encerrarBobina,
   formatoDaBobina, herdaSoltos, imprimirEtiquetaRefugo, inventarioAberto, lerFardos,
   lerFormatoDaMaquina, lerMaquinasCorte, lerParte, lerSoltos, marcarProximaBobina, montagensDaBobina,
@@ -297,8 +297,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
       sugerirFormato(destino, e, clpBaixa.dados ? clpBaixa.dados[destino] : null)) : null;
     if (prox) logI('bobinas', `Sacoleira ${destino}: ${bid} entrou no pedido de bipe de ${prox.de || '?'}`
       + ` · formato escolhido ${prox.formato || '?'}`);
-    if (pedeFardos) logI('bobinas', `Sacoleira ${destino}: ${aberta.id} saiu com ${txtPacotes(parteAnterior.pacotes)} neste trecho`
-      + ` (${parteAnterior.fechados} fechado(s), ${parteAnterior.soltos} solto(s)) · total da bobina ${txtPacotes(totalAnterior)}`
+    if (pedeFardos) logI('bobinas', `Sacoleira ${destino}: ${aberta.id} saiu com ${txtQtd(aberta, parteAnterior.pacotes)} neste trecho`
+      + ` (${parteAnterior.fechados} fechado(s), ${parteAnterior.soltos} solto(s)) · total da bobina ${txtQtd(aberta, totalAnterior)}`
       + (formatoAnterior ? ` · ${formatoAnterior}` : '') + ` · entrou ${bid} por ${operador}`);
 
     // Guarda no histórico do dia (para a tela mostrar o que já saiu).
@@ -437,7 +437,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
                     origem: dado.formato_origem === 'sugerido' ? 'sugerido' : 'escolhido' });
     }
     if (faltam.length) {
-      return jsonErr(res, 409, `Informe quantos fardos a bobina deu neste turno: ${faltam.map(f => `${f.sacoleira} (${f.id})`).join(', ')}`,
+      return jsonErr(res, 409, `Informe quantos ${faltam.every(f => f.bobina_ad) ? 'milheiros' : 'fardos'} a bobina deu neste turno: ${faltam.map(f => `${f.sacoleira} (${f.id})`).join(', ')}`,
                      { precisa_fardos: true, bobinas: faltam });
     }
     // A parte é gravada ANTES de fechar o turno, para ficar amarrada a ele.
@@ -447,7 +447,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
         db.prepare(`UPDATE etiquetas SET alterado_em = ? WHERE id = ?`).run(agora, p.id);
       }
     };
-    const txtPartes = partes.length ? ` · no turno: ${partes.map(p => `${p.maq} ${p.id} ${txtPacotes(p.parte.pacotes)}`).join(', ')}` : '';
+    const txtPartes = partes.length ? ` · no turno: ${partes.map(p => `${p.maq} ${p.id} ${txtQtd(p.id, p.parte.pacotes)}`).join(', ')}` : '';
     const respPartes = () => partes.map(p => ({ sacoleira: p.maq, id: p.id, pacotes: p.parte.pacotes,
                                                 fardos_fechados: p.parte.fechados, soltos: p.parte.soltos }));
 
@@ -734,7 +734,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
       if (e.encerrada_em) return jsonErr(res, 409, `${bid} já saiu da Sacoleira ${e.destino} — não dá para desfazer`);
       const parcR = pacotesParciaisDe(bid).pacotes;
       if (parcR > 0)
-        return jsonErr(res, 409, `${bid} já tem ${txtPacotes(parcR)} informados nesta montagem — foi usada, não dá para desfazer`);
+        return jsonErr(res, 409, `${bid} já tem ${txtQtd(e, parcR)} informados nesta montagem — foi usada, não dá para desfazer`);
       let ant = {}; try { ant = JSON.parse(reap.estado_antes || '{}'); } catch (err) {}
       const agoraD = new Date().toISOString();
       makeTransaction(() => {
@@ -758,11 +758,11 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // E0001674 (entrada errada), a E0001747 virou a "última" da P1 e também
     // foi desfeita — perdendo os 30 fardos de uma bobina que saiu da máquina.
     if (e.fardos != null && Number(e.fardos) > 0)
-      return jsonErr(res, 409, `${bid} já tem ${e.fardos} fardo(s) informados — foi usada, não dá para desfazer`);
+      return jsonErr(res, 409, `${bid} já tem ${ehBobinaAD(e) ? txtQtd(e, e.fardos) : `${e.fardos} fardo(s)`} informados — foi usada, não dá para desfazer`);
     // Idem com fardos de fim de turno: a bobina segue montada, mas já rendeu.
     const parc = pacotesParciaisDe(bid).pacotes;
     if (parc > 0)
-      return jsonErr(res, 409, `${bid} já tem ${txtPacotes(parc)} informados em fim de turno — foi usada, não dá para desfazer`);
+      return jsonErr(res, 409, `${bid} já tem ${txtQtd(e, parc)} informados em fim de turno — foi usada, não dá para desfazer`);
     const ultima = db.prepare(
       `SELECT id FROM etiquetas WHERE ${SQL_BOBINA_CORTE} AND destino = ? AND baixa_em IS NOT NULL
           ORDER BY baixa_em DESC LIMIT 1`).get(e.destino);
@@ -820,8 +820,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
                              body.formato_origem === 'sugerido' ? 'sugerido' : 'escolhido', sac, operador);
       if (formatoProx) marcarProximaBobina(sac, formatoProx, a.id, quando);
     })();
-    logI('bobinas', `Sacoleira ${sac}: ${a.id} ${motivo === 'refugo' ? 'saiu como REFUGO' : 'finalizada'} com ${txtPacotes(parte.pacotes)} neste trecho`
-      + ` (${parte.fechados} fechado(s), ${parte.soltos} solto(s)) · total ${txtPacotes(total)}${operador ? ' por ' + operador : ''}`
+    logI('bobinas', `Sacoleira ${sac}: ${a.id} ${motivo === 'refugo' ? 'saiu como REFUGO' : 'finalizada'} com ${txtQtd(a, parte.pacotes)} neste trecho`
+      + ` (${parte.fechados} fechado(s), ${parte.soltos} solto(s)) · total ${txtQtd(a, total)}${operador ? ' por ' + operador : ''}`
       + (formatoProx ? ` · próxima vai cortar ${formatoProx}` + (formatoFim && formatoFim !== formatoProx ? ` (troca de ${formatoFim})` : '') : ''));
     return jsonOk(res, { finalizada: true, refugo: motivo === 'refugo', sacoleira: sac, id: a.id,
                          pacotes: parte.pacotes, pacotes_total: total, formato_proximo: formatoProx });
@@ -975,11 +975,11 @@ async function rotasBobinas(req, res, parsed, pathname) {
       }
       total = refazTotal(parte.etiqueta_id);
     })();
-    logI('bobinas', `Fardos corrigidos no resumo: ${parte.etiqueta_id} (${parte.maquina}, turno ${parte.turno || '—'}) `
-      + `${antigos} → ${novos} fardo(s), soltos ${soltosAntes} → ${soltosNovo}`
+    logI('bobinas', `${adParte ? 'Milheiros' : 'Fardos'} corrigidos no resumo: ${parte.etiqueta_id} (${parte.maquina}, turno ${parte.turno || '—'}) `
+      + `${antigos} → ${novos} ${adParte ? 'milheiro(s)' : 'fardo(s)'}` + (adParte ? '' : `, soltos ${soltosAntes} → ${soltosNovo}`)
       + (seguinte ? ` · parte seguinte ${seguinte.etiqueta_id} ajustada em ${-dSoltos} pc` : '')
       + (formatoNovo ? ` · formato ${parte.formato || '?'} → ${formatoNovo}` : '')
-      + (total != null ? ` · total da bobina ${txtPacotes(total)}` : '') + (operador ? ` por ${operador}` : ''));
+      + (total != null ? ` · total da bobina ${txtQtd(etqParte, total)}` : '') + (operador ? ` por ${operador}` : ''));
     return jsonOk(res, { id: parte.etiqueta_id, parte_id: parte.id, fardos: novos, soltos: soltosNovo, pacotes: pacNovo,
                          formato: formatoNovo || parte.formato,
                          pacotes_total: total, seguinte: seguinte ? { id: seguinte.etiqueta_id, pacotes: pacSeg } : null });

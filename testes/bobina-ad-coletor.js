@@ -207,6 +207,17 @@ async function p(maq) {
        && s.bobina.soltos_inicio === 0,
        'E montada depois da AD: formatos da máquina, sem herdar soltos da AD', s);
 
+    // textos da AD em milheiros: recusa do desfazer e log do servidor
+    r = await req('POST', '/bobinas/desfazer', { id: 'O9970001', operador: 'HOZANA' });
+    ok(r.status === 409 && /9 milheiros/.test(r.body.erro || '') && !/fardo/.test(r.body.erro || ''),
+       'desfazer a AD usada: recusa dizendo "9 milheiros", não fardos', r.body);
+    const fs = require('node:fs');
+    const logTxt = fs.readdirSync(TMP_LOGS).filter(f => f.endsWith('.log')).map(f => fs.readFileSync(path.join(TMP_LOGS, f), 'utf8')).join('\n');
+    ok(/O9970001 finalizada com 4 milheiros neste trecho .* total 7 milheiros/.test(logTxt)
+       && /Milheiros corrigidos no resumo: O9970001 .*3 → 5 milheiro\(s\)/.test(logTxt),
+       'log do servidor: AD em milheiros (finalizada e corrigida)',
+       (logTxt.match(/O9970001[^\n]*/g) || []).slice(-4));
+
     // 9. histórico do turno (o C, que a AD atravessou)
     r = await req('GET', '/bobinas/do-turno');
     const hist = ((r.body.sacoleiras || []).find(x => x.sacoleira === 'P2') || {}).bobinas || [];
@@ -246,6 +257,10 @@ async function p(maq) {
     r = await req('GET', '/bobinas/do-turno');
     const hP2 = ((r.body.sacoleiras || []).find(x => x.sacoleira === 'P2') || {}).bobinas || [];
     ok(hP2.some(b => b.id === 'O9970003'), 'histórico do turno da P2 mostra a AD recém-montada (sem milheiros ainda)', hP2.map(b => b.id));
+    r = await req('POST', '/bobinas/turno-corte/encerrar', { senha: SENHA, maquinas: ['P2'], operador: 'SUP' });
+    ok(r.status === 409 && r.body.precisa_fardos === true && /quantos milheiros/.test(r.body.erro || '')
+       && r.body.bobinas.some(b => b.id === 'O9970003' && b.bobina_ad === true),
+       'encerrar turno sem a quantidade da AD: pede milheiros', r.body);
     r = await req('POST', '/bobinas/desfazer', { id: 'O9970003', operador: 'CARINE' });
     const e3 = etq('O9970003');
     ok(r.status === 200 && e3.status === 'bipada' && !e3.destino && !(await p('P2')).bobina,

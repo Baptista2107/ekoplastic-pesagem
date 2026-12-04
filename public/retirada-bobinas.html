@@ -1035,7 +1035,7 @@ function escolherParte(x){
     fundo.innerHTML='<div class="modal"><h2>Corrigir · '+esc(x.id)+'</h2>'+
       '<div class="m-sub">Esta bobina tem '+x.partes_turno.length+' lançamentos neste turno. Qual corrigir?</div>'+
       x.partes_turno.map((p,i)=>'<button class="btn btn-cinza" data-i="'+i+'">'+
-        esc((p.formato||'?').replace('x',' × '))+' · '+txtPc(p.pacotes||0)+
+        esc((p.formato||'?').replace('x',' × '))+' · '+qtdBob(x,p.pacotes||0)+
         '<br><small>'+esc(MOMENTO_TXT[p.momento]||p.momento)+' · '+hora(p.registrado_em)+'</small></button>').join('')+
       '<button class="btn-link" id="md-cancelar">Cancelar</button></div>';
     document.body.appendChild(fundo);
@@ -1066,7 +1066,7 @@ async function editarBobina(sac, id){
     const d=await r.json();
     if(!r.ok||!d.ok){ toast('erro',esc((d&&d.erro)||'Falha ao corrigir'),5000); return; }
     beep(700,0.12); vibrar(80);
-    toast('ok','✎ '+esc(id)+' corrigida: '+v.fardos+' fardos'+(v.soltos?(' +'+v.soltos+' pc'):'')+
+    toast('ok','✎ '+esc(id)+' corrigida: '+(ehAD(x)?txtMil(v.fardos):(v.fardos+' fardos'+(v.soltos?(' +'+v.soltos+' pc'):'')))+
       (v.formato?(' · '+esc(v.formato.replace('x',' × '))):'')+
       (d.seguinte?('<br>ajustada também a '+esc(d.seguinte.id)):''),3500);
     await atualizarTudo();
@@ -1380,7 +1380,7 @@ async function mostrarResumoTurno(senha, fundoAntigo){
                               operador:(window.EKO_RESPONSAVEL||null) }) });
       const d2=await r.json();
       if(!r.ok||!d2.ok){ toast('erro',esc((d2&&d2.erro)||'Falha ao corrigir'),5000); return; }
-      toast('ok','✓ '+esc(bt.dataset.id)+': '+v.fardos+' fardos +'+v.soltos+' pc'+
+      toast('ok','✓ '+esc(bt.dataset.id)+': '+(ehAD({id:bt.dataset.id})?txtMil(v.fardos):(v.fardos+' fardos +'+v.soltos+' pc'))+
         (v.formato?(' · '+esc(v.formato.replace('x',' × '))):'')+
         (d2.seguinte?('<br>ajustada também a '+esc(d2.seguinte.id)):''),3500);
       await mostrarResumoTurno(null, fundo);
@@ -1424,7 +1424,7 @@ function corrigirParte(id, fardos, soltos, maq, fmt){
     fundo.querySelector('#md-cancelar').onclick=()=>fim(null);
     fundo.querySelector('#md-ok').onclick=()=>{
       const n=Number(inp.value);
-      if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro','Digite os fardos (0 a 999)',3000); inp.focus(); return; }
+      if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro',ad?'Digite os milheiros (0 a 999)':'Digite os fardos (0 a 999)',3000); inp.focus(); return; }
       fim({ fardos:n, soltos:ad?0:s, formato:(fSel && fSel!==fmt)?fSel:null });
     };
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') fundo.querySelector('#md-ok').click(); });
