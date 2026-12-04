@@ -2193,14 +2193,17 @@ function gerarTokenMP() {
 // A abertura em voo fica na própria função (garantirSessao.abrindo): a
 // correção da nota espera por ela (revisão do ad181c6: NF ✎ durante a 1ª
 // impressão gravava só na tela e a sessão nascia com a nota antiga). O
-// motivo de uma recusa do servidor fica em garantirSessao.erro (semSessao).
+// motivo de uma recusa do servidor fica em garantirSessao.erro[tipo]
+// (semSessao). Supõe um fornecedor só por abertura (IMPRIMIR fica travado
+// durante a impressão).
 // Tudo dentro da função: testes/pin-por-frame.js a extrai sozinha.
 function garantirSessao(tipo, fornecedor) {
   const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
   if (estado[key]) return Promise.resolve(estado[key]);
   const voo = garantirSessao.abrindo || (garantirSessao.abrindo = {});
   if (voo[tipo]) return voo[tipo];
-  garantirSessao.erro = null;
+  const erros = garantirSessao.erro || (garantirSessao.erro = {});
+  erros[tipo] = null;
   const p = (async () => {
     try {
       const r = await fetch(URL_SESSAO, {
@@ -2212,7 +2215,7 @@ function garantirSessao(tipo, fornecedor) {
       });
       const d = await r.json();
       // Recusa do servidor (ex.: nota recusada) diz o motivo, não "conexão".
-      if (!d.ok) { if (r.status === 400 && d.erro) garantirSessao.erro = d.erro; throw new Error(d.erro || 'falha ao abrir sessão'); }
+      if (!d.ok) { if (r.status === 400 && d.erro) erros[tipo] = d.erro; throw new Error(d.erro || 'falha ao abrir sessão'); }
       estado[key] = d.sessao_id;
       // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
       // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
@@ -2235,8 +2238,8 @@ function garantirSessao(tipo, fornecedor) {
 // sessão desta tela já fechou em outra aba ou no fim automático — 16/11/2026,
 // revisão dos cartões), a lista local é de uma sessão que não existe mais:
 // zera, abre outra e repete UMA vez. enviar(sid) devolve o fetch.
-function semSessao() {
-  const recusa = typeof garantirSessao === 'function' && garantirSessao.erro;
+function semSessao(tipo) {
+  const recusa = typeof garantirSessao === 'function' && garantirSessao.erro && garantirSessao.erro[tipo];
   const e = new Error(recusa
     ? `o servidor recusou: ${recusa} — nada foi gravado nem impresso`
     : 'não deu para abrir a sessão — nada foi gravado nem impresso; confira a conexão e tente de novo');
@@ -2247,7 +2250,7 @@ async function enviarNaSessao(tipo, fornecedor, enviar) {
   const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
   let sid = await garantirSessao(tipo, fornecedor);
   // Sem sessão o item nunca iria ao Bling: não envia (5ª revisão, item e).
-  if (!sid) throw semSessao();
+  if (!sid) throw semSessao(tipo);
   let resp = await enviar(sid);
   let d = await resp.json();
   if (resp.status === 409 && d && d.sessao_fechada) {
@@ -2265,7 +2268,7 @@ async function enviarNaSessao(tipo, fornecedor, enviar) {
     try { renderHistorico(); atualizarBadgesPai(); } catch (e) {}
     sid = await garantirSessao(tipo, fornecedor);
     // Sem sessão nova não repete: o item sairia sem sessão e nunca iria ao Bling.
-    if (!sid) throw semSessao();
+    if (!sid) throw semSessao(tipo);
     resp = await enviar(sid);
     d = await resp.json();
   }
@@ -2295,7 +2298,9 @@ function cargaFechadaEmOutroAparelho() {
   estado.sessaoRecebimento = null;
   estado.itens = [];
   zerarNota();
+  _nfEditando = false;
   try { renderHistorico(); atualizarBadgesPai(); atualizarEstadoBlocos(); } catch (e) {}
+  erroNota(MSG_CARGA_FECHADA);   // a tela da nota volta dizendo por quê
 }
 const MSG_CARGA_FECHADA = 'O recebimento anterior foi fechado em outro aparelho — bipe ou digite a nota desta carga';
 
@@ -2364,6 +2369,7 @@ function fecharTelaNota() {
 // sem sessão, na memória até a 1ª etiqueta abrir a sessão. chave = a chave
 // de acesso quando veio do bipe (vai ao Bling junto com o número).
 let _nfGravando = false;
+const NF_ESPERA_SESSAO_MS = 8000;
 async function confirmarNota(valor, chave) {
   if (_nfGravando) return false;                     // dois toques no CONTINUAR
   const nf = EkoNota.normalizar(valor != null ? valor : _nfDigitando);
@@ -2371,7 +2377,15 @@ async function confirmarNota(valor, chave) {
   _nfGravando = true;
   try {
     const abrindo = garantirSessao.abrindo && garantirSessao.abrindo.recebimento;
-    if (abrindo) { try { await abrindo; } catch (e) {} }
+    if (abrindo) {
+      // Teto (revisão do f594511): servidor mudo não pode travar a tela calada.
+      await Promise.race([abrindo.catch(() => null), new Promise(ok => setTimeout(ok, NF_ESPERA_SESSAO_MS))]);
+      if (garantirSessao.abrindo && garantirSessao.abrindo.recebimento === abrindo) {
+        erroNota('Ainda abrindo o recebimento no servidor — espere a etiqueta sair e tente de novo');
+        beepWarn();
+        return false;
+      }
+    }
     const sid = estado.sessaoRecebimento;
     if (sid) {
       let d;
@@ -2384,9 +2398,6 @@ async function confirmarNota(valor, chave) {
       } catch (e) { erroNota('Sem conexão com o servidor — tente de novo'); beepErro(); return false; }
       if (d && d.sessao_fechada) {
         cargaFechadaEmOutroAparelho();
-        _nfEditando = false;
-        atualizarTelaNota();
-        erroNota(MSG_CARGA_FECHADA);
         beepWarn();
         return false;
       }
@@ -3488,7 +3499,8 @@ function bipar(seq, id) {
       // A sessão desta etiqueta já fechou: o bipe não vale (16/11/2026).
       item.status = 'aguardando_bipe'; item.horaBipe = null;
       renderHistorico(); atualizarEstadoBlocos();
-      if (estado.modo === 'recebimento' && estado.itens.includes(item)) cargaFechadaEmOutroAparelho();
+      if (estado.modo === 'recebimento' && estado.itens.includes(item) &&
+          (d.sessao_id == null || Number(d.sessao_id) === Number(estado.sessaoRecebimento))) cargaFechadaEmOutroAparelho();
       showToast('erro', '⛔', `${id} NÃO valeu: ${d.erro || 'a sessão já foi fechada'}`, 8000);
       beepErro();
     })
@@ -4639,6 +4651,9 @@ async function imprimirEtiquetaSacoParcial() {
 // Quando o operador sai sem finalizar (ex: vai pesar bobina na Extrusão
 // e volta depois), recuperamos sessão + itens direto do servidor.
 async function restaurarSessoesAbertas() {
+  // Foto antes do fetch (revisão do f594511): a lista pode voltar DEPOIS de a
+  // 1ª impressão abrir a sessão — lista velha não solta sessão nova.
+  const sidAntes = estado.sessaoRecebimento;
   try {
     const r = await fetch('/sessoes/abertas');
     if (!r.ok) return;   // falhou: mantém o dono que já se sabia (não "ninguém")
@@ -4647,8 +4662,10 @@ async function restaurarSessoesAbertas() {
     estado.sessaoInfo = {};   // resposta válida: só é dono quem tem sessão aberta
     // A sessão desta tela não está mais aberta (fechada em outro aparelho):
     // a nota e a lista eram dela — pede a nota da carga nova (revisão do ad181c6).
-    if (estado.sessaoRecebimento &&
-        !d.sessoes.some(s => s.tipo === 'recebimento' && Number(s.id) === Number(estado.sessaoRecebimento)))
+    // typeof: testes/pin-por-frame.js extrai esta função sem garantirSessao.
+    const abrindoRec = typeof garantirSessao === 'function' && garantirSessao.abrindo && garantirSessao.abrindo.recebimento;
+    if (sidAntes && estado.sessaoRecebimento === sidAntes && !abrindoRec &&
+        !d.sessoes.some(s => s.tipo === 'recebimento' && Number(s.id) === Number(sidAntes)))
       cargaFechadaEmOutroAparelho();
     if (!d.sessoes.length) return;
 
@@ -4659,6 +4676,10 @@ async function restaurarSessoesAbertas() {
 
       // Sessão órfã: aberta mas sem itens ativos (todos excluídos/cancelados).
       // Não dá pra "retomar" o nada — cancela pra sumir o "em andamento".
+      // A sessão que ESTA tela acabou de abrir (impressão em andamento ou que
+      // falhou antes da etiqueta) não é órfã: cancelar faria a próxima
+      // impressão perder a nota com "fechado em outro aparelho".
+      if ((!s.etiquetas || s.etiquetas.length === 0) && Number(s.id) === Number(estado.sessaoRecebimento)) continue;
       if (!s.etiquetas || s.etiquetas.length === 0) {
         try { await fetch(`${URL_SESSAO}/${s.id}/cancelar`, { method: 'POST' }); } catch(e) {}
         orfasCanceladas++;

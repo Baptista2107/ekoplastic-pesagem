@@ -232,8 +232,10 @@ def rodar(pw, base, nome, viewport):
         if presos:
             break
         pg.wait_for_timeout(100)
+    ok(len(presos) == 1, "corrida: a abertura da sessão ficou presa (o caso foi exercitado)", len(presos))
     pg.evaluate("() => { window._corr = confirmarNota('777'); }")
     pg.wait_for_timeout(300)
+    ok(pg.evaluate("() => _nfGravando") is True, "corrida: a correção espera a sessão abrir")
     for r in presos:
         r.continue_()
     pg.wait_for_timeout(2500)
@@ -248,6 +250,51 @@ def rodar(pw, base, nome, viewport):
     pg.evaluate("() => restaurarSessoesAbertas()"); pg.wait_for_timeout(800)
     ok(pg.locator("#tela-nota").is_visible() and not pg.locator("#banner-nf").is_visible(),
        "sessão fechada por fora: ao conferir as abertas, pede a nota de novo")
+    ok("outro aparelho" in pg.locator("#tn-erro").inner_text(), "e a tela diz por quê", pg.locator("#tn-erro").inner_text())
+
+    # 7c. revisão do f594511
+    # lista de sessões abertas pedida ANTES da 1ª impressão e respondida DEPOIS
+    bipar(pg, CHAVE)
+    velhas = []
+    pg.route("**/sessoes/abertas*", lambda rota: velhas.append(rota))
+    pg.evaluate("() => { window._rest = restaurarSessoesAbertas(); }")
+    for _ in range(30):
+        if velhas:
+            break
+        pg.wait_for_timeout(100)
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); return imprimir(); }"); pg.wait_for_timeout(1500)
+    for r in velhas:
+        r.fulfill(status=200, content_type="application/json", body='{"ok":true,"sessoes":[]}')
+    pg.wait_for_timeout(800)
+    pg.unroute("**/sessoes/abertas*")
+    ok(len(velhas) == 1 and pg.evaluate("() => estado.sessaoRecebimento") and "NF 1.352.906" in pg.locator("#banner-nf").inner_text(),
+       "lista velha chegando depois da 1ª impressão não solta a sessão nova",
+       (len(velhas), pg.evaluate("() => estado.sessaoRecebimento")))
+    s = sessao_rec(base)
+    if s:
+        req(base, f"/sessoes/{s['id']}/cancelar", {})
+    entrar(pg, base)
+    # servidor mudo ao abrir a sessão: a correção da nota não trava calada
+    bipar(pg, CHAVE)
+    mudos = []
+    pg.route("**/sessoes", lambda rota: mudos.append(rota) if rota.request.method == "POST" else rota.continue_())
+    pg.locator("#grid-mat .opt", has_text="Dessecante").click(); pg.wait_for_timeout(200)
+    pg.locator("#grid-forn .opt", has_text=FORN).click(); pg.wait_for_timeout(200)
+    pg.evaluate("() => { setQtd(2); window._imp = imprimir(); }")
+    pg.wait_for_timeout(500)
+    res = pg.evaluate("() => confirmarNota('888')")
+    ok(res is False and "Ainda abrindo" in pg.locator("#tn-erro").inner_text() + pg.locator("body").inner_text(),
+       "servidor mudo: a correção da nota desiste em 8 s e diz por quê", res)
+    for r in mudos:
+        r.fulfill(status=500, content_type="application/json", body='{"ok":false,"erro":"x"}')
+    pg.unroute("**/sessoes")
+    pg.wait_for_timeout(800)
+    # recusa do recebimento não aparece no retorno
+    msgs = pg.evaluate("""() => { garantirSessao.erro = { recebimento: 'nota recusada' };
+        return [semSessao('recebimento').message, semSessao('retorno').message]; }""")
+    ok("nota recusada" in msgs[0] and "conexão" in msgs[1], "motivo da recusa é do tipo certo", msgs)
 
     # 9. largura
     larg = pg.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")

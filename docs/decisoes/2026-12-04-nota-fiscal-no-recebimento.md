@@ -67,6 +67,13 @@ vem a tela de pesagem de sempre.
   impressão espera a sessão abrir; sessão fechada por fora zera a nota
   também ao conferir as abertas e no bipe recusado; nota recusada pelo
   servidor diz o motivo, não "conexão"; só a chave (sem número) vale.
+- **Revisão do f594511 (04/12):** lista de sessões abertas que volta depois
+  da 1ª impressão não solta mais a sessão nova; a correção da nota desiste em
+  8 s com aviso se o servidor não abre a sessão; o motivo da recusa é por
+  tipo (recebimento × retorno); a tela da nota diz por que a nota sumiu; a
+  sessão que esta tela acabou de abrir não é cancelada como "órfã".
+  Teclado USB com Enter na tela da nota não vale mais (o Mini PC e o TC60
+  não têm teclado físico; o número vai pelos botões).
 - **Chave digitada** não existe: 44 números no teclado da tela é pesado e
   fácil de errar. Ou bipa, ou digita só o número.
 - **O que a chave NÃO tem:** peso, valor, itens, data exata (só o mês) e o
