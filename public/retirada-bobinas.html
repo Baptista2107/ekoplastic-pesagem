@@ -428,8 +428,9 @@ async function onLeu(codigo){
       const m=(ABERTAS.find(a=>a.sacoleira===p)||{}).bobina;
       // 16/10/2026 (Vinicius): a bipagem só INICIA bobina. Sacoleira com bobina
       // montada fica bloqueada até alguém tocar "✓ Bobina finalizou" nela.
-      const sub=!comTurno.includes(p)?'sem turno':m?('ocupada · '+esc(m.id)):'livre';
-      const pode=comTurno.includes(p) && !m;
+      const soP2=b.bobina_ad && p!=='P2';
+      const sub=soP2?'AD só na P2':!comTurno.includes(p)?'sem turno':m?('ocupada · '+esc(m.id)):'livre';
+      const pode=comTurno.includes(p) && !m && !soP2;
       return '<button class="btn '+(m?'btn-cinza':'btn-verde')+' btn-destino" data-destino="'+p+'" onclick="confirmarBaixa(\''+p+'\')"'+
         (pode?'':' disabled data-semturno="1"')+'><b>'+p+'</b><span>'+sub+'</span></button>';
     };
@@ -527,6 +528,11 @@ async function confirmarBaixa(sac){
 const KG_FARDO=25, PC_FARDO=5, KG_PC=KG_FARDO/PC_FARDO;
 // Pacotes → "17 fardos +2 pc" (fardo = 5 pacotes de 5 kg).
 function txtPc(p){ const f=Math.floor(p/PC_FARDO), s=p%PC_FARDO; return f+' fardo'+(f===1?'':'s')+(s?(' +'+s+' pc'):''); }
+// Bobina alta densidade (04/12/2026, Gustavo): só na P2 e conta MILHEIROS
+// (pacote de 1.000 sacolas), não fardos de 25 kg nem pacotes soltos.
+function ehAD(b){ return !!b && (b.bobina_ad===true || b.tipo_bobina==='ALTA DENSIDADE' || /^O\d/.test(b.id||'')); }
+function txtMil(n){ n=Number(n)||0; return n+' milheiro'+(n===1?'':'s'); }
+function qtdBob(b,p){ return ehAD(b)?txtMil(p):txtPc(p); }
 // TRAVA DOS FARDOS (12/10/2026, Fred). E0001856/E0001931/E0001908 na P1: a
 // mesma contagem de 13 fardos lançada em bobinas diferentes — inclusive na
 // troca de formato 1-3 min depois de montar — e "corrigida" para cima; a
@@ -589,7 +595,8 @@ function perguntarFardos(bob, sac, modo){
     // Em pacotes (30/09/2026): o que já foi informado em fim de turno e os
     // soltos que havia no fardo aberto quando esta parte começou.
     const antes = Number(bob.pacotes_parciais)||0;
-    const ini = Number(bob.soltos_inicio)||0;
+    const ad = ehAD(bob);
+    const ini = ad ? 0 : (Number(bob.soltos_inicio)||0);
     let soltos = editarM ? (Number(ed.soltos)||0) : 0;
     const tit = editarM ? ('✎ Corrigir lançamento · Sacoleira '+sac) : refugoM ? ('♻ REFUGO · Sacoleira '+sac) : setup ? ('Troca de formato na mesma bobina · '+sac) : turno ? ('Fim do turno · Sacoleira '+sac) : modo==='troca' ? ('Troca na Sacoleira '+sac) : ('Bobina finalizou · Sacoleira '+sac);
     const acao = editarM ? 'Salvar correção' : refugoM ? '♻ Mandar para REFUGO' : setup ? 'Avançar: escolher o formato novo' : turno ? 'Registrar fardos do turno' : modo==='troca' ? 'Confirmar troca' : 'Finalizar bobina';
@@ -614,10 +621,10 @@ function perguntarFardos(bob, sac, modo){
         (permitidos.length>1?'<button class="chip" id="md-outro">Outro</button>':'')+'</div>'):'')+
       '<div class="fmts'+(fmt.sugerido?' oculto':'')+'" id="md-fmts">'+chips+'</div>'+
       (fmt.sugerido?'':('<div class="m-dica">'+esc(fmt.motivo||'sem formato decidido')+' — toque no formato se souber; dá para registrar sem.</div>'))+
-      '<label>'+(editarM?'FARDOS FECHADOS':setup?'FARDOS FECHADOS NESTE FORMATO':bob.desde_troca?'FARDOS FECHADOS DESDE A TROCA DE FORMATO':(turno||antes>0)?'FARDOS FECHADOS NESTE TURNO':'FARDOS FECHADOS')+'</label><input id="md-fardos" type="number" inputmode="numeric" min="0" max="999" step="1" autocomplete="off">'+
+      '<label>'+(ad?('MILHEIROS FECHADOS'+((turno||antes>0)&&!editarM?' NESTE TURNO':'')+' (PACOTES DE 1.000)'):editarM?'FARDOS FECHADOS':setup?'FARDOS FECHADOS NESTE FORMATO':bob.desde_troca?'FARDOS FECHADOS DESDE A TROCA DE FORMATO':(turno||antes>0)?'FARDOS FECHADOS NESTE TURNO':'FARDOS FECHADOS')+'</label><input id="md-fardos" type="number" inputmode="numeric" min="0" max="999" step="1" autocomplete="off">'+
       (ini>0?('<div class="m-dica">Havia '+ini+' pacote'+(ini===1?'':'s')+' solto'+(ini===1?'':'s')+' no início — conte o fardo que ela completou.</div>'):'')+
-      '<label>'+(editarM?'PACOTES SOLTOS NO FIM':'PACOTES SOLTOS AGORA')+'</label><div class="fmts soltos">'+[0,1,2,3,4].map(n=>
-        '<button class="chip'+(n===soltos?' sel':'')+'" data-s="'+n+'">'+n+'</button>').join('')+'</div>'+
+      (ad?'':('<label>'+(editarM?'PACOTES SOLTOS NO FIM':'PACOTES SOLTOS AGORA')+'</label><div class="fmts soltos">'+[0,1,2,3,4].map(n=>
+        '<button class="chip'+(n===soltos?' sel':'')+'" data-s="'+n+'">'+n+'</button>').join('')+'</div>'))+
       '<div class="m-kg" id="md-kg"></div>'+
       (setup?'<div class="m-dica">A bobina continua na máquina. Na próxima tela você escolhe o formato novo. Os pacotes soltos ficam neste formato — o novo começa do zero.</div>':'')+
       '<div id="md-alerta"></div>'+
@@ -632,6 +639,13 @@ function perguntarFardos(bob, sac, modo){
       if(fv) fv.innerHTML=(escolhido?esc(escolhido.replace('x',' × ')):'?')+
         '<small>'+(escolhido===fmt.sugerido?esc(fmt.motivo||'pelo sistema'):'escolhido no Outro')+'</small>';
       const n=Number(inp.value), temN=inp.value!=='' && Number.isInteger(n) && n>=0;
+      if(ad){
+        fundo.querySelector('#md-kg').innerHTML=!temN?'':(txtMil(n)+(antes>0?('<small>bobina: '+txtMil(antes+n)+'</small>'):''));
+        fundo.querySelector('#md-alerta').innerHTML='';
+        fundo.querySelector('#md-resumo').innerHTML='Cortou <b>'+(escolhido?esc(escolhido.replace('x',' × ')):'?')+'</b> · '+esc(corNome)+
+          (temN?(' · <b>'+txtMil(n)+'</b>'):'')+(bob.baixa_operador?('<br>por <b>'+esc(bob.baixa_operador)+'</b>'):'');
+        return;
+      }
       // Produção desta parte em pacotes: fechados × 5 + soltos agora − soltos no início.
       const pc=temN?(n*PC_FARDO+soltos-ini):null;
       const kg=temN?pc*KG_PC:null;
@@ -663,7 +677,8 @@ function perguntarFardos(bob, sac, modo){
     fundo.querySelector('#md-cancelar').onclick=()=>fim(null);
     fundo.querySelector('#md-ok').onclick=()=>{
       const n=Number(inp.value);
-      if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro','Digite o número de fardos (0 a 999)',3000); inp.focus(); return; }
+      if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro',ad?'Digite o número de milheiros (0 a 999)':'Digite o número de fardos (0 a 999)',3000); inp.focus(); return; }
+      if(ad){ fim({ fardos:n, soltos:0, formato:escolhido, origem:(escolhido && escolhido===fmt.sugerido)?'sugerido':'escolhido' }); return; }
       if(n*PC_FARDO+soltos-ini<0){ toast('erro','Havia '+ini+' pacote(s) solto(s) no início — confira fardos e soltos',4000); return; }
       const trava=travaFardos(bob, (antes+n*PC_FARDO+soltos-ini)*KG_PC, editarM?(n*PC_FARDO+soltos-ini)*KG_PC:null);
       if(trava){ toast('erro','⛔ '+trava,6000); inp.focus(); inp.select(); return; }
@@ -793,7 +808,7 @@ async function finalizar(sac){
   if(saida===null) return;
   const atual=saida.formato||(bob.formato||{}).sugerido;
   const prox=await escolherFormato({ titulo:'Próxima bobina · '+sac, ok:'Confirmar e bipar a próxima',
-    sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
+    sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+(ehAD(bob)?txtMil(saida.fardos):txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0)))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
     // A próxima escolhe entre os formatos da MÁQUINA (a bobina AD que sai só
     // tinha o dela, que não é formato da máquina).
     label:'A PRÓXIMA BOBINA VAI CORTAR', opcoes:ent.formatos_maquina||ent.permitidos||[],
@@ -811,7 +826,7 @@ async function finalizar(sac){
     const d=await r.json();
     if(!r.ok || !d.ok){ toast('erro',esc((d&&d.erro)||'Falha ao finalizar'),5000); return; }
     beep(1050,0.14); vibrar([60,50,60]);
-    toast('ok','✓ '+esc(bob.id)+' encerrada · bobina '+txtPc(d.pacotes_total||0)+' · bipe a próxima',3000);
+    toast('ok','✓ '+esc(bob.id)+' encerrada · bobina '+qtdBob(bob,d.pacotes_total||0)+' · bipe a próxima',3000);
     await atualizarTudo();
   }catch(e){ toast('erro','Erro: '+esc(e.message),5000); }
 }
@@ -922,7 +937,7 @@ async function carregarSacoleiras(){
 function linhaFormatos(x){
   const fs=x.formatos_turno||[];
   if(fs.length<2) return '';
-  return '<div class="hb-l3">'+fs.map(f=>'<b>'+esc((f.formato||'?').replace('x',' × '))+'</b>: '+txtPc(f.pacotes||0)).join(' · ')+'</div>';
+  return '<div class="hb-l3">'+fs.map(f=>'<b>'+esc((f.formato||'?').replace('x',' × '))+'</b>: '+qtdBob(x,f.pacotes||0)).join(' · ')+'</div>';
 }
 function pcGrande(p, soNumero){
   const f=Math.floor(p/PC_FARDO), s=p%PC_FARDO;
@@ -949,7 +964,8 @@ async function carregarHistorico(){
   HIST={};
   sacs.forEach(s=>s.bobinas.forEach(x=>{ HIST[s.sacoleira+'|'+x.id]=x; }));
   // fechado, o cabeçalho já mostra os fardos do turno de cada sacoleira
-  document.getElementById('hoje-resumo').textContent=sacs.map(s=>s.sacoleira+': '+Math.floor((s.pacotes_turno||0)/PC_FARDO)+' f').join(' · ');
+  document.getElementById('hoje-resumo').textContent=sacs.map(s=>s.sacoleira+': '+Math.floor((s.pacotes_turno||0)/PC_FARDO)+' f'+
+    (s.milheiros_turno?(' + '+s.milheiros_turno+' mil'):'')).join(' · ');
   const hojeStr=new Date().toDateString();
   const quando=iso=>{ try{ return new Date(iso).toDateString()===hojeStr?hora(iso):diaHora(iso); }catch(e){ return ''; } };
   el.innerHTML=sacs.map(s=>{
@@ -958,7 +974,8 @@ async function carregarHistorico(){
     const cab='<div class="ht-cab"><span class="h-sac">'+s.sacoleira+'</span>'+
       '<span class="ht-tit">'+(t?esc(t.label):'Hoje')+
         '<small>'+(t?((t.fim?'encerrado · ':'')+'desde '+quando(t.inicio)+(t.fim?(' até '+quando(t.fim)):'')):'sem turno marcado')+'</small></span>'+
-      '<span class="ht-tot">'+pcGrande(s.pacotes_turno||0)+'<small>'+fmtKg(s.kg_turno||0)+'</small></span></div>';
+      '<span class="ht-tot">'+pcGrande(s.pacotes_turno||0)+'<small>'+fmtKg(s.kg_turno||0)+
+        (s.milheiros_turno?(' · '+txtMil(s.milheiros_turno)):'')+'</small></span></div>';
     if(!s.bobinas.length) return '<div class="ht">'+cab+'<div class="ht-vazio">nenhuma bobina neste turno</div></div>';
     const itens=s.bobinas.map((x,k)=>{
       // Só a última entrada da sacoleira pode ser desfeita, e só sem fardos.
@@ -967,16 +984,17 @@ async function carregarHistorico(){
       const fmt=x.formato_cortado?(' · <b>'+esc(x.formato_cortado.replace('x',' × '))+'</b>'):'';
       // Linha 1: o que é a bobina | fardos deste turno (o número que importa).
       let num;
-      if(x.pacotes_turno!=null) num=pcGrande(x.pacotes_turno,true)+'<small>neste turno</small>';
+      if(x.pacotes_turno!=null) num=ehAD(x)?('<b>'+x.pacotes_turno+'</b><small>milheiros neste turno</small>')
+                                           :(pcGrande(x.pacotes_turno,true)+'<small>neste turno</small>');
       else if(x.montada) num='<span class="na-maq">na máquina</span>';
-      else num='<b>—</b><small>sem fardos</small>';
+      else num='<b>—</b><small>'+(ehAD(x)?'sem milheiros':'sem fardos')+'</small>';
       // Linha 3: de onde vem o total da bobina, e o rendimento com barra.
       let rend='';
       if(x.pacotes_total!=null){
         const antes=(x.pacotes_turno!=null)?x.pacotes_total-x.pacotes_turno:0;
-        const conta=(antes>0 && x.pacotes_turno!=null)?(txtPc(antes)+' antes + '):'';
+        const conta=(antes>0 && x.pacotes_turno!=null)?(qtdBob(x,antes)+' antes + '):'';
         // 16/10/2026 (Vinicius): sem a barra de aproveitamento — só o número.
-        rend='<div class="hb-l3">'+(x.montada?'Até agora: ':'Bobina: ')+conta+'<b>'+txtPc(x.pacotes_total)+'</b>'+
+        rend='<div class="hb-l3">'+(x.montada?'Até agora: ':'Bobina: ')+conta+'<b>'+qtdBob(x,x.pacotes_total)+'</b>'+
           (pct!=null?(' · <b class="'+(alerta?'h-alerta':'hb-pct')+'">'+pct+'%</b>'+(alerta?' ⚠ passa do peso':'')):'')+'</div>';
       }
       const toca=(x.partes_turno||[]).length>0;
@@ -1287,7 +1305,7 @@ function turnoCorte(acao){
         return;
       }
       beep(1050,0.14); vibrar([60,50,60]);
-      const txtF=(d.parciais||[]).map(x=>' · '+x.sacoleira+' '+txtPc(x.pacotes)).join('');
+      const txtF=(d.parciais||[]).map(x=>' · '+x.sacoleira+' '+qtdBob(x,x.pacotes)).join('');
       toast('ok', (iniciar?('✓ '+esc(lb(turno))+' iniciado · '+maqs.join(' e ')):'✓ Turno encerrado · '+maqs.join(' e '))+txtF,4000);
       fim(); atualizarTudo();
       // Encerrar ou trocar fecha um turno: mostra o resumo dele (01/10/2026, Gustavo).
@@ -1317,8 +1335,9 @@ async function mostrarResumoTurno(senha, fundoAntigo){
     // "não tem separação"): o que é a bobina à esquerda, fardos do turno à direita.
     const itens=bs.slice().reverse().map(b=>{
       const pct=b.rendimento_pct, alerta=pct!=null && pct>100;
-      const num=b.pacotes_turno!=null?(pcGrande(b.pacotes_turno,true)+'<small>neste turno</small>')
-                                     :'<b>—</b><small>sem fardos</small>';
+      const num=b.pacotes_turno!=null?(ehAD(b)?('<b>'+b.pacotes_turno+'</b><small>milheiros neste turno</small>')
+                                              :(pcGrande(b.pacotes_turno,true)+'<small>neste turno</small>'))
+                                     :'<b>—</b><small>'+(ehAD(b)?'sem milheiros':'sem fardos')+'</small>';
       const situ=b.montada?'continua na máquina':('encerrada'+(pct!=null?(' · rendeu <b class="'+(alerta?'h-alerta':'hb-pct')+'">'+pct+'%</b>'):''));
       return '<div class="hb rs-bob'+(alerta?' alerta':'')+'">'+
         '<div class="hb-l1"><span class="hb-mat">'+descCurta(b)+
@@ -1336,7 +1355,8 @@ async function mostrarResumoTurno(senha, fundoAntigo){
     }).join('');
     return '<div class="rs-sac"><div class="rs-cab"><span>Sacoleira '+s.sacoleira+' · '+esc(t.label)+'</span>'+
       '<small>'+hora(t.inicio)+' – '+hora(t.fim)+'</small></div>'+
-      '<div class="rs-tot">'+txtPc(s.pacotes_turno||0)+' <small>· '+fmtKg(s.kg_turno||0)+'</small></div>'+
+      '<div class="rs-tot">'+txtPc(s.pacotes_turno||0)+' <small>· '+fmtKg(s.kg_turno||0)+'</small>'+
+        (s.milheiros_turno?(' <small>· '+txtMil(s.milheiros_turno)+' (bobina AD)</small>'):'')+'</div>'+
       '<div class="rs-it">'+entrou+' bobina'+(entrou===1?'':'s')+' montada'+(entrou===1?'':'s')+(kgBob?(' ('+fmtKg(kgBob)+')'):'')+
         ' · '+saiu+' encerrada'+(saiu===1?'':'s')+(quem.length?(' · '+esc(quem.join(', '))):'')+'</div>'+
       (itens||'<div class="rs-it">nenhuma bobina no turno</div>')+'</div>';
@@ -1377,13 +1397,14 @@ function corrigirParte(id, fardos, soltos, maq, fmt){
     let fmts=ent.formatos_maquina||ent.permitidos||[];
     if(fmt && !fmts.includes(fmt)) fmts=[fmt];
     let fSel=fmt||null;
+    const ad=ehAD({id});
     fundo.innerHTML='<div class="modal"><h2>Corrigir · '+esc(id)+'</h2>'+
-      '<div class="m-sub">Lançado: <b>'+fardos+' fardo'+(fardos===1?'':'s')+(soltos?(' +'+soltos+' pc'):'')+
+      '<div class="m-sub">Lançado: <b>'+(ad?txtMil(fardos):(fardos+' fardo'+(fardos===1?'':'s')+(soltos?(' +'+soltos+' pc'):'')))+
         (fmt?(' · '+esc(fmt.replace('x',' × '))):'')+'</b>. '+
         'Digite o que confere com o lançamento manual.</div>'+
-      '<label>FARDOS FECHADOS NESTE TURNO</label><input id="md-cf" type="number" inputmode="numeric" min="0" max="999" step="1" autocomplete="off" value="'+fardos+'">'+
-      '<label>PACOTES SOLTOS NO FIM</label><div class="fmts soltos">'+[0,1,2,3,4].map(n=>
-        '<button class="chip'+(n===soltos?' sel':'')+'" data-s="'+n+'">'+n+'</button>').join('')+'</div>'+
+      '<label>'+(ad?'MILHEIROS FECHADOS NESTE TURNO':'FARDOS FECHADOS NESTE TURNO')+'</label><input id="md-cf" type="number" inputmode="numeric" min="0" max="999" step="1" autocomplete="off" value="'+fardos+'">'+
+      (ad?'':('<label>PACOTES SOLTOS NO FIM</label><div class="fmts soltos">'+[0,1,2,3,4].map(n=>
+        '<button class="chip'+(n===soltos?' sel':'')+'" data-s="'+n+'">'+n+'</button>').join('')+'</div>'))+
       (fmts.length?('<label>FORMATO CORTADO</label><div class="fmts fmt-corr">'+fmts.map(f=>
         '<button class="chip'+(f===fSel?' sel':'')+'" data-f="'+esc(f)+'">'+esc(f.replace('x',' × '))+'</button>').join('')+'</div>'):'')+
       '<button class="btn btn-verde" id="md-ok">Corrigir</button>'+
@@ -1400,7 +1421,7 @@ function corrigirParte(id, fardos, soltos, maq, fmt){
     fundo.querySelector('#md-ok').onclick=()=>{
       const n=Number(inp.value);
       if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro','Digite os fardos (0 a 999)',3000); inp.focus(); return; }
-      fim({ fardos:n, soltos:s, formato:(fSel && fSel!==fmt)?fSel:null });
+      fim({ fardos:n, soltos:ad?0:s, formato:(fSel && fSel!==fmt)?fSel:null });
     };
     inp.addEventListener('keydown',e=>{ if(e.key==='Enter') fundo.querySelector('#md-ok').click(); });
     setTimeout(()=>{ inp.focus(); inp.select(); },50);

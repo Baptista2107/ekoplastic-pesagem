@@ -2,8 +2,8 @@
 //  BOBINA ALTA DENSIDADE NO COLETOR DAS SACOLEIRAS  (04/12/2026, Gustavo)
 //  ------------------------------------------------------------------
 //  A bobina AD é comprada (IKATUPLAST) e pesada em Outras pesagens: a
-//  etiqueta é O, tipo 'outras', material_key BOBINA_AD. Ela roda na P1 ou
-//  na P2 como a bobina da extrusão. Formato FIXO pela bobina (1,52 → 38x48,
+//  etiqueta é O, tipo 'outras', material_key BOBINA_AD. Ela roda SÓ na P2
+//  e conta MILHEIROS (pacote de 1.000), sem fardo de 25 kg nem soltos. Formato FIXO pela bobina (1,52 → 38x48,
 //  1,16 → 29x39), sem Bling na baixa, sem refugo e sem troca de formato.
 //
 //  O que este teste prova, com banco temporário e sem CLP:
@@ -135,7 +135,7 @@ async function p(maq) {
     ok(r.status === 200, 'turno A iniciado na P1 e na P2', r.body);
 
     // 2. pesagem aberta
-    r = await req('POST', '/bobinas/baixa', { id: 'O9970002', destino: 'P1', operador: 'HOZANA', turno: 'A' });
+    r = await req('POST', '/bobinas/baixa', { id: 'O9970002', destino: 'P2', operador: 'HOZANA', turno: 'A' });
     ok(r.status === 409 && r.body.pesagem_aberta === true && etq('O9970002').status === 'bipada',
        'pesagem ainda não enviada ao Bling: não monta, continua em estoque', r.body);
 
@@ -178,19 +178,27 @@ async function p(maq) {
     // 8. fim de turno (tela manda 30x40: vale o da bobina) e ✓ Bobina finalizou
     r = await req('POST', '/bobinas/turno-corte/encerrar', { senha: SENHA, maquinas: ['P2'], operador: 'SUP',
                                                              parciais: { P2: { fardos: 3, soltos: 2, formato: '30x40' } } });
-    ok(r.status === 200, 'turno encerrado com 3 fardos +2 pc da AD', r.body);
+    ok(r.status === 200, 'turno encerrado com 3 milheiros da AD (soltos ignorados)', r.body);
     r = await req('POST', '/bobinas/turno-corte/iniciar', { senha: SENHA, turno: 'C', maquinas: ['P2'], operador: 'SUP' });
     ok(r.status === 200, 'turno C iniciado na P2', r.body);
     r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 4, soltos: 0, formato: '30x40',
                                                  acabou: true, formato_proximo: '30x40' });
     ok(r.status === 200 && r.body.formato_proximo === '30x40', '✓ Bobina finalizou: próxima no 30x40 (formato da P2)', r.body);
-    const partes = comBanco(db => db.prepare(`SELECT formato, pacotes, momento FROM bobina_parciais
+    const partes = comBanco(db => db.prepare(`SELECT id, formato, fardos, pacotes, soltos_fim, momento FROM bobina_parciais
                                                WHERE etiqueta_id = 'O9970001' ORDER BY id`).all());
     const e1f = etq('O9970001');
-    ok(partes.length === 2 && partes.every(x => x.formato === '38x48') && partes[0].pacotes === 17 && partes[1].pacotes === 18,
-       'partes em 38x48 (17 pc no turno A; 18 pc no C, descontando os 2 soltos herdados)', partes);
-    ok(e1f.encerrada_em && e1f.encerrada_motivo === 'troca' && e1f.formato_cortado === '38x48' && e1f.pacotes === 35,
-       'AD encerrada como acabou, 38x48, 35 pc no total', e1f);
+    ok(partes.length === 2 && partes.every(x => x.formato === '38x48' && (x.soltos_fim || 0) === 0)
+       && partes[0].pacotes === 3 && partes[0].fardos === 3 && partes[1].pacotes === 4 && partes[1].fardos === 4,
+       'partes em 38x48 em milheiros: 3 no turno A, 4 no C, sem soltos', partes);
+    ok(e1f.encerrada_em && e1f.encerrada_motivo === 'troca' && e1f.formato_cortado === '38x48'
+       && e1f.pacotes === 7 && e1f.fardos === 7,
+       'AD encerrada como acabou, 38x48, 7 milheiros no total (fardos = milheiros)', e1f);
+    // corrigir a parte do turno A: 5 milheiros (soltos mandados são ignorados)
+    r = await req('POST', '/bobinas/parcial/editar', { parte_id: partes[0].id, fardos: 5, soltos: 3 });
+    const pc0 = comBanco(db => db.prepare(`SELECT fardos, pacotes, soltos_fim FROM bobina_parciais WHERE id = ?`).get(partes[0].id));
+    ok(r.status === 200 && pc0.pacotes === 5 && pc0.fardos === 5 && (pc0.soltos_fim || 0) === 0
+       && etq('O9970001').pacotes === 9 && etq('O9970001').fardos === 9,
+       'corrigir a parte da AD: 5 milheiros, bobina com 9', { r: r.body, pc0, e: etq('O9970001') });
     s = await p('P2');
     ok(!s.bobina && s.aguardando_bipe === true && s.formato_proximo === '30x40', 'P2 vazia pedindo a próxima em 30x40', s);
     r = await req('POST', '/bobinas/baixa', { id: 'E9970001', destino: 'P2', operador: 'HOZANA', turno: 'C' });
@@ -202,7 +210,11 @@ async function p(maq) {
     // 9. histórico do turno (o C, que a AD atravessou)
     r = await req('GET', '/bobinas/do-turno');
     const hist = ((r.body.sacoleiras || []).find(x => x.sacoleira === 'P2') || {}).bobinas || [];
-    ok(hist.some(b => b.id === 'O9970001' && b.largura === '1,52'), 'histórico do turno da P2 mostra a AD', hist.map(b => b.id));
+    const hAD = hist.find(b => b.id === 'O9970001');
+    const p2h = (r.body.sacoleiras || []).find(x => x.sacoleira === 'P2') || {};
+    ok(hAD && hAD.largura === '1,52' && hAD.bobina_ad === true && hAD.rendimento_pct === null
+       && p2h.milheiros_turno === 4 && p2h.pacotes_turno === 0,
+       'histórico do turno da P2: AD com 4 milheiros, fora dos pacotes/kg do turno', { hAD, mil: p2h.milheiros_turno, pc: p2h.pacotes_turno });
 
     // 10. sessão de Outras pesagens: cancelar a apara recalcula o total, e a AD consumida continua nele
     await req('POST', '/etiqueta/O9970009/cancelar');
@@ -221,18 +233,23 @@ async function p(maq) {
        && !s.bobina.formato.escolhido && !s.aguardando_bipe,
        'AD bipada no lugar da próxima: corta 38x48, não o 30x45 escolhido', s.bobina && s.bobina.formato);
 
-    // 11. desfazer e inventário
+    // 11. só P2, desfazer e inventário
     r = await req('POST', '/bobinas/baixa', { id: 'O9970003', destino: 'P1', operador: 'CARINE', turno: 'A' });
-    ok(r.status === 200 && etq('O9970003').destino === 'P1', 'AD 1,16 montada na P1', r.body);
-    s = await p('P1');
-    ok(s.bobina && s.bobina.formato.sugerido === '29x39', 'P1: AD 1,16 cortando 29x39', s.bobina && s.bobina.formato);
+    ok(r.status === 400 && etq('O9970003').status === 'bipada' && !(await p('P1')).bobina,
+       'AD na P1 é recusada (só roda na P2), continua em estoque', r.body);
+    r = await req('POST', '/bobinas/desfazer', { id: 'O9970004', operador: 'HOZANA' });
+    ok(r.status === 200 && etq('O9970004').status === 'bipada', 'desfazer a AD 1,52 da P2 (sem milheiros)', r.body);
+    r = await req('POST', '/bobinas/baixa', { id: 'O9970003', destino: 'P2', operador: 'CARINE', turno: 'C' });
+    ok(r.status === 200 && etq('O9970003').destino === 'P2', 'AD 1,16 montada na P2', r.body);
+    s = await p('P2');
+    ok(s.bobina && s.bobina.formato.sugerido === '29x39', 'P2: AD 1,16 cortando 29x39', s.bobina && s.bobina.formato);
     r = await req('GET', '/bobinas/do-turno');
-    const hP1 = ((r.body.sacoleiras || []).find(x => x.sacoleira === 'P1') || {}).bobinas || [];
-    ok(hP1.some(b => b.id === 'O9970003'), 'histórico do turno da P1 mostra a AD recém-montada (sem fardos ainda)', hP1.map(b => b.id));
+    const hP2 = ((r.body.sacoleiras || []).find(x => x.sacoleira === 'P2') || {}).bobinas || [];
+    ok(hP2.some(b => b.id === 'O9970003'), 'histórico do turno da P2 mostra a AD recém-montada (sem milheiros ainda)', hP2.map(b => b.id));
     r = await req('POST', '/bobinas/desfazer', { id: 'O9970003', operador: 'CARINE' });
     const e3 = etq('O9970003');
-    ok(r.status === 200 && e3.status === 'bipada' && !e3.destino && !(await p('P1')).bobina,
-       'desfazer devolve a AD ao estoque e a P1 fica vazia', r.body);
+    ok(r.status === 200 && e3.status === 'bipada' && !e3.destino && !(await p('P2')).bobina,
+       'desfazer devolve a AD ao estoque e a P2 fica vazia', r.body);
     r = await req('POST', '/bobinas/inventario/abrir', { operador: 'SUP' });
     r = await req('POST', '/bobinas/inventario/ler', { id: 'O9970003', operador: 'SUP' });
     ok(r.status === 200 && r.body.situacao === 'estoque' && r.body.bobina.largura === '1,16',

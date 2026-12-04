@@ -8,7 +8,7 @@ const { configGet, configSet, db, dbStmts, makeTransaction } = require('../lib/d
 const { getToken, proxyChamada } = require('../lib/bling');
 const {
   assumirFormatoEscolhido, baixaBobinaNoBling, bobinaAbertaNa, clpSacoleiras, comoBobina, corPaDaBobina,
-  ehBobinaAD, ehBobinaCorte, formatoDaParte, SQL_BOBINA_CORTE,
+  ehBobinaAD, ehBobinaCorte, formatoDaParte, lerParteDa, SQL_BOBINA_CORTE,
   cortandoSemBobina, devolverProximaBobina, encerrarBobina,
   formatoDaBobina, herdaSoltos, imprimirEtiquetaRefugo, inventarioAberto, lerFardos,
   lerFormatoDaMaquina, lerMaquinasCorte, lerParte, lerSoltos, marcarProximaBobina, montagensDaBobina,
@@ -89,6 +89,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // bobina aos fardos daquela máquina (o fardo grava `maquina` P1/P2).
     const destino = normalizarDestinoBobina(body.destino);
     if (!destino) return jsonErr(res, 400, 'Escolha a sacoleira de destino (P1 ou P2)');
+    // Bobina AD roda só na P2 (04/12/2026, Gustavo).
+    if (ad && destino !== 'P2') return jsonErr(res, 400, `A ${bid} é bobina alta densidade: só roda na P2.`);
     // Quem bipou é quem vai cortar a bobina (29/09/2026, Gustavo): sem nome
     // o aproveitamento por operador fica vazio, então é obrigatório. Saiu em
     // 19/10/2026 (Vinicius) e VOLTOU em 13/11/2026 (Gustavo).
@@ -154,14 +156,14 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (pedeFardos && fardosAnterior === null) {
       return jsonErr(res, 409, `Informe quantos fardos a bobina ${aberta.id} deu antes de trocar`, {
         precisa_fardos: true,
-        anterior: { id: aberta.id, cor: aberta.cor, tipo_bobina: aberta.tipo_bobina,
+        anterior: { id: aberta.id, cor: aberta.cor, tipo_bobina: aberta.tipo_bobina, bobina_ad: ehBobinaAD(aberta),
                     largura: aberta.largura, peso: aberta.peso, baixa_em: aberta.baixa_em,
                     pacotes_parciais: pacotesParciaisDe(aberta.id).pacotes,
                     soltos_inicio: soltosNaMaquina(destino) },
       });
     }
-    const parteAnterior = pedeFardos ? lerParte(destino, body.fardos_anterior, body.soltos_anterior,
-                                                  lerFormatoDaMaquina(destino, body.formato_anterior)) : null;
+    const parteAnterior = pedeFardos ? lerParteDa(destino, aberta, body.fardos_anterior, body.soltos_anterior,
+                                                  formatoDaParte(destino, body.formato_anterior, aberta)) : null;
     if (parteAnterior && parteAnterior.erro) return jsonErr(res, 400, parteAnterior.erro);
 
     // Observação do pedido: traz os dados de PRODUÇÃO gravados na etiqueta
@@ -248,7 +250,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const agora = new Date().toISOString();
     // O formato que a bobina que SAI virou: confirmado (ou trocado) pelo
     // operador no mesmo modal dos fardos. Só formato da própria máquina.
-    const formatoAnterior = pedeFardos ? lerFormatoDaMaquina(destino, body.formato_anterior) : null;
+    const formatoAnterior = pedeFardos ? formatoDaParte(destino, body.formato_anterior, aberta) : null;
     const origemAnterior = body.formato_anterior_origem === 'sugerido' ? 'sugerido' : 'escolhido';
     // Fecha a anterior e abre a nova juntas: nunca fica a sacoleira com
     // duas bobinas abertas, nem sem nenhuma por uma falha no meio.
@@ -423,12 +425,13 @@ async function rotasBobinas(req, res, parsed, pathname) {
       const dado = inf[t.maquina] || {};
       if (lerFardos(dado.fardos) === null) {
         faltam.push({ sacoleira: t.maquina, turno: t.turno, id: b.id, cor: b.cor, tipo_bobina: b.tipo_bobina,
+                      bobina_ad: ehBobinaAD(b),
                       largura: b.largura, peso: b.peso, baixa_em: b.baixa_em, baixa_operador: b.baixa_operador,
                       pacotes_parciais: pacotesParciaisDe(b.id).pacotes, soltos_inicio: soltosNaMaquina(t.maquina) });
         continue;
       }
       const fmtT = formatoDaParte(t.maquina, dado.formato, b);
-      const parte = lerParte(t.maquina, dado.fardos, dado.soltos, fmtT);
+      const parte = lerParteDa(t.maquina, b, dado.fardos, dado.soltos, fmtT);
       if (parte.erro) return jsonErr(res, 400, `${t.maquina}: ${parte.erro}`);
       partes.push({ maq: t.maquina, id: b.id, parte, formato: fmtT,
                     origem: dado.formato_origem === 'sugerido' ? 'sugerido' : 'escolhido' });
@@ -788,7 +791,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (body.refugo === true && ehBobinaAD(a))
       return jsonErr(res, 400, `A ${a.id} é bobina alta densidade: não volta como refugo pelo coletor. Use ✓ Bobina finalizou.`);
     const formatoFim = formatoDaParte(sac, body.formato, a);
-    const parte = lerParte(sac, body.fardos, body.soltos, formatoFim);
+    const parte = lerParteDa(sac, a, body.fardos, body.soltos, formatoFim);
     if (parte.erro) return jsonErr(res, 400, parte.erro);
     const operador = (body.operador ? String(body.operador).trim().slice(0, 80) : null) || null;
     // REFUGO pelo coletor (06/10/2026, Gustavo): mesma conta do encerrar,
@@ -914,13 +917,15 @@ async function rotasBobinas(req, res, parsed, pathname) {
         : `Formato ${body.formato} não é da ${parte.maquina}`);
       if (formatoNovo === parte.formato) formatoNovo = null;
     }
+    // Bobina AD: milheiros, sem soltos (a parte é o número de milheiros).
+    const adParte = ehBobinaAD(etqParte);
     const soltosAntes = Number(parte.soltos_fim) || 0;
-    const soltosNovo = (body.soltos === undefined || body.soltos === null || body.soltos === '') ? soltosAntes : lerSoltos(body.soltos);
+    const soltosNovo = adParte ? 0 : (body.soltos === undefined || body.soltos === null || body.soltos === '') ? soltosAntes : lerSoltos(body.soltos);
     if (soltosNovo === null) return jsonErr(res, 400, 'Pacotes soltos deve ser de 0 a 4');
     const antigos = Number(parte.fardos) || 0;
     const pacAntes = parte.pacotes != null ? Number(parte.pacotes) : antigos * PACOTES_POR_FARDO;
     const dSoltos = soltosNovo - soltosAntes;
-    const pacNovo = pacAntes + (novos - antigos) * PACOTES_POR_FARDO + dSoltos;
+    const pacNovo = adParte ? novos : pacAntes + (novos - antigos) * PACOTES_POR_FARDO + dSoltos;
     if (pacNovo < 0) return jsonErr(res, 400, `Com ${novos} fardo(s) e ${soltosNovo} solto(s) a parte ficaria negativa — confira`);
     // A seguinte só começou contando com estes soltos se os aproveitou
     // (herdaSoltos: não depois de troca de formato, nem com outra cor ou
@@ -940,8 +945,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
       const e = db.prepare(`SELECT encerrada_em FROM etiquetas WHERE id = ?`).get(etq);
       if (e && e.encerrada_em) {
         const t = db.prepare(`SELECT COALESCE(SUM(${SQL_PACOTES_PARTE}), 0) AS n FROM bobina_parciais WHERE etiqueta_id = ?`).get(etq).n;
+        const porFardo = ehBobinaAD(dbStmts.getEtiqueta.get(etq)) ? 1 : PACOTES_POR_FARDO;
         db.prepare(`UPDATE etiquetas SET fardos = ?, pacotes = ?, alterado_em = ? WHERE id = ?`)
-          .run(Math.round(t / PACOTES_POR_FARDO), t, agora, etq);
+          .run(Math.round(t / porFardo), t, agora, etq);
         return t;
       }
       db.prepare(`UPDATE etiquetas SET alterado_em = ? WHERE id = ?`).run(agora, etq);
@@ -1043,14 +1049,16 @@ async function rotasBobinas(req, res, parsed, pathname) {
         }
         bobinas.sort((a, b) => (b.baixa_em || '').localeCompare(a.baixa_em || ''));
       }
-      let pacotesTurno = 0;
+      let pacotesTurno = 0, milheirosTurno = 0;
       for (const b of bobinas) {
         const montada = !b.encerrada_em;
+        // Bobina AD (04/12/2026): conta milheiros, fora dos fardos/kg do turno.
+        b.bobina_ad = b.tipo_bobina === 'ALTA DENSIDADE' || /^O\d/.test(b.id || '');
         // Montada sem nenhum fim de turno ainda: não há total ("na máquina"), não 0.
         // Tudo em PACOTES (fardo = 5; ver lerParte). Etiqueta antiga sem
         // `pacotes` vale fardos × 5.
         const parc = pacotesParciaisDe(b.id);
-        const fechada = b.pacotes != null ? b.pacotes : (b.fardos != null ? b.fardos * PACOTES_POR_FARDO : null);
+        const fechada = b.pacotes != null ? b.pacotes : (b.fardos != null ? b.fardos * (b.bobina_ad ? 1 : PACOTES_POR_FARDO) : null);
         const total = montada ? (parc.partes ? parc.pacotes : null) : fechada;
         const noTurno = t ? parteTurno.get(b.id, t.id) : { n: 0, c: 0 };
         // Sem turno registrado (janela de hoje): a bobina inteira conta aqui.
@@ -1067,22 +1075,24 @@ async function rotasBobinas(req, res, parsed, pathname) {
         b.fardos_antes = (noTurno && noTurno.ed) ? noTurno.antes : null;
         b.partes_turno = partesDoTurno.all(b.id, t ? t.id : null, t ? t.id : null).map(p => ({
           ...p, soltos_fim: Number(p.soltos_fim) || 0,
-          soltos_inicio: Math.max(0, (Number(p.fardos) || 0) * PACOTES_POR_FARDO + (Number(p.soltos_fim) || 0) - Number(p.pacotes)) }));
+          soltos_inicio: b.bobina_ad ? 0
+            : Math.max(0, (Number(p.fardos) || 0) * PACOTES_POR_FARDO + (Number(p.soltos_fim) || 0) - Number(p.pacotes)) }));
         // Só o sinal (Gustavo: "não precisa dizer o quê, só que foi editada").
         b.editada = !!foiEditada.get(b.id);
         b.pacotes_total = total;
         b.montada = montada;
         b.veio_de_antes = b.baixa_em < ini;
-        b.rendimento_pct = (total != null && Number(b.peso) > 0)
+        b.rendimento_pct = (!b.bobina_ad && total != null && Number(b.peso) > 0)
           ? Math.round(total * (PESO_FARDO_KG / PACOTES_POR_FARDO) / Number(b.peso) * 100) : null;
         b.rendimento_final = !montada;
         b.refugo = b.encerrada_motivo === 'refugo';   // saiu daqui como refugo (07/10/2026)
         b.cor_pa = corPaDaBobina(b.cor);
-        if (b.pacotes_turno) pacotesTurno += b.pacotes_turno;
+        if (b.pacotes_turno) { if (b.bobina_ad) milheirosTurno += b.pacotes_turno; else pacotesTurno += b.pacotes_turno; }
       }
       return { sacoleira: maq, turno: t ? { id: t.id, turno: t.turno, label: TURNOS_CORTE[t.turno] || t.turno,
                                               inicio: t.inicio, fim: t.fim } : null,
-               bobinas, pacotes_turno: pacotesTurno, kg_turno: pacotesTurno * (PESO_FARDO_KG / PACOTES_POR_FARDO) };
+               bobinas, pacotes_turno: pacotesTurno, kg_turno: pacotesTurno * (PESO_FARDO_KG / PACOTES_POR_FARDO),
+               milheiros_turno: milheirosTurno };
     });
     return jsonOk(res, { sacoleiras, peso_fardo_kg: PESO_FARDO_KG, pacotes_por_fardo: PACOTES_POR_FARDO });
   }

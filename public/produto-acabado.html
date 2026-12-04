@@ -380,16 +380,25 @@
       <div class="cor-grid" id="cor-grid"></div>
     </div>
     <div class="block">
-      <div class="step-lbl"><span class="n">4</span> Fardos <span style="color:var(--muted);font-weight:700;letter-spacing:0;text-transform:none;">(1 fardo = 25 kg)</span></div>
+      <div class="step-lbl"><span class="n">4</span> <span id="qtd-tit">Fardos</span> <span id="qtd-dica" style="color:var(--muted);font-weight:700;letter-spacing:0;text-transform:none;">(1 fardo = 25 kg)</span></div>
       <div class="fardos-card">
         <div class="fardos-top">
           <div class="stepper">
             <button class="step-btn" onclick="incFardos(-1)">−</button>
-            <div class="fardos-num"><span id="fardos-num">0</span><small>FARDOS</small></div>
+            <div class="fardos-num"><span id="fardos-num">0</span><small id="qtd-un">FARDOS</small></div>
             <button class="step-btn" onclick="incFardos(1)">+</button>
           </div>
         </div>
         <div class="quick-grid" id="quick-grid"></div>
+        <!-- Milheiro (04/12/2026): o peso do milheiro ainda não se sabe; se
+             pesar, anota aqui para aprender. Não é obrigatório. -->
+        <div id="mil-kg-box" style="display:none; margin-top:12px;">
+          <label for="mil-kg" style="font-size:13px; color:var(--muted); font-weight:700;">Pesou? kg total (opcional)</label>
+          <input id="mil-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="ex.: 12,5"
+                 oninput="atualizarPreview()"
+                 style="width:100%; box-sizing:border-box; margin-top:6px; padding:12px; font-size:20px; font-weight:800;
+                        border-radius:10px; border:1.5px solid var(--border); background:transparent; color:inherit;">
+        </div>
       </div>
       <!-- .pa-acao: no coletor (< 600 px) fica presa no rodapé da tela. No
            monitor é uma div sem estilo e a tela fica igual. -->
@@ -500,12 +509,21 @@ const CORES = [
   { key: 'REC', nome: 'Colorida', dot: '#2eb82e', texto: '#04220a' },   // colorida = verde
 ];
 const FORMATOS = ['30x40','30x45','33x46','35x45','40x50','42x53','50x60','60x80','80x100'];
+// Sacola de MILHEIRO (04/12/2026, Gustavo): da bobina alta densidade, só na
+// P2, Preta ou Verde (a cor da bobina), contada em milheiros (pacote de 1.000).
+const FORMATOS_MIL = ['38x48', '29x39'];
+const CORES_MIL = [
+  { key: 'MILPT',  nome: 'Preta', dot: '#3a3a3a' },
+  { key: 'MILVER', nome: 'Verde', dot: '#2e8b3a' },
+];
+const ehMil = f => FORMATOS_MIL.includes(f);
+const QUICK_MIL = [1, 2, 3, 4, 5, 10, 15, 20];
 const MAQUINAS = ['P1', 'P2'];
 // Trava máquina × formato: cada máquina só produz os formatos da sua lista.
 // 40x50 é o único formato comum às duas.
 const FORMATOS_POR_MAQUINA = {
   P1: ['40x50', '50x60', '60x80', '80x100'],
-  P2: ['30x40', '30x45', '33x46', '35x45', '40x50', '42x53'],
+  P2: ['30x40', '30x45', '33x46', '35x45', '40x50', '42x53', ...FORMATOS_MIL],
 };
 function formatoPermitido(mq, f) {
   if (!mq) return true;                     // sem máquina escolhida, não bloqueia ainda
@@ -519,8 +537,15 @@ const QUICK = [25, 50, 75, 100, 125, 150, 175, 200];
 const state = { sessaoId: null, turno: null, turnoPre: null, dataLanc: null, maquina: null, formato: null, cor: null, fardos: 0, itens: [], travado: false };
 
 const fmtKg = kg => Number(kg || 0).toLocaleString('pt-BR') + ' kg';
-const corNome = k => (CORES.find(c => c.key === k) || {}).nome || k;
-const corDot  = k => (CORES.find(c => c.key === k) || {}).dot  || '#888';
+const corNome = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).nome || k;
+const corDot  = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).dot  || '#888';
+const txtMil  = n => `${n} milheiro${Number(n) === 1 ? '' : 's'}`;
+const kgMilDigitado = () => {
+  const v = (document.getElementById('mil-kg').value || '').trim().replace(',', '.');
+  if (!v) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 10) / 10 : NaN;
+};
 // Bolinha da cor — num lançamento, o olho pega uma cor errada muito mais
 // rápido que a palavra escrita.
 const corBolinha = (k, tam) => `<span style="display:inline-block; width:${tam||14}px; height:${tam||14}px;
@@ -556,9 +581,10 @@ function montarMaquinas() {
 function montarFormatos() {
   const g = document.getElementById('fmt-grid');
   g.innerHTML = '';
-  FORMATOS.forEach(f => {
+  [...FORMATOS, ...FORMATOS_MIL].forEach(f => {
     const b = document.createElement('div');
-    b.className = 'fmt-btn'; b.id = 'fmt-' + f; b.textContent = f.replace('x', ' × ');
+    b.className = 'fmt-btn' + (ehMil(f) ? ' fmt-mil' : ''); b.id = 'fmt-' + f;
+    b.innerHTML = f.replace('x', ' × ') + (ehMil(f) ? '<small style="display:block;font-size:10px;font-weight:800;opacity:.75;">MILHEIRO</small>' : '');
     b.onclick = () => selFormato(f);
     g.appendChild(b);
   });
@@ -567,18 +593,31 @@ function montarFormatos() {
 function montarCores() {
   const g = document.getElementById('cor-grid');
   g.innerHTML = '';
-  CORES.forEach(c => {
+  [...CORES, ...CORES_MIL].forEach(c => {
     const b = document.createElement('div');
-    b.className = 'cor-btn'; b.id = 'cor-' + c.key;
+    b.className = 'cor-btn' + (c.key.startsWith('MIL') ? ' cor-mil' : ''); b.id = 'cor-' + c.key;
     b.onclick = () => selCor(c.key);
     b.innerHTML = `<div class="cor-dot" style="background:${c.dot}"></div><div class="cl">${c.nome}</div>`;
     g.appendChild(b);
   });
+  modoMilheiro();
+}
+// Mostra as cores e a contagem do tipo de sacola escolhido: milheiro (Preta/
+// Verde, em milheiros) ou fardo (as 4 cores da casa, em fardos de 25 kg).
+function modoMilheiro() {
+  const mil = ehMil(state.formato);
+  CORES.forEach(c => { const b = document.getElementById('cor-' + c.key); if (b) b.style.display = mil ? 'none' : ''; });
+  CORES_MIL.forEach(c => { const b = document.getElementById('cor-' + c.key); if (b) b.style.display = mil ? '' : 'none'; });
+  document.getElementById('qtd-tit').textContent = mil ? 'Milheiros' : 'Fardos';
+  document.getElementById('qtd-dica').textContent = mil ? '(1 milheiro = pacote de 1.000 sacolas)' : '(1 fardo = 25 kg)';
+  document.getElementById('qtd-un').textContent = mil ? 'MILHEIROS' : 'FARDOS';
+  document.getElementById('mil-kg-box').style.display = mil ? '' : 'none';
+  if (state.quickMil !== mil) { state.quickMil = mil; montarQuick(); }
 }
 function montarQuick() {
   const g = document.getElementById('quick-grid');
   g.innerHTML = '';
-  QUICK.forEach(n => {
+  (state.quickMil ? QUICK_MIL : QUICK).forEach(n => {
     const b = document.createElement('button');
     b.className = 'quick-btn'; b.textContent = n;
     b.onclick = () => setFardos(n);
@@ -604,7 +643,7 @@ function selMaquina(mq) {
 
 // Deixa visualmente claro quais formatos a máquina escolhida produz.
 function marcarFormatosDaMaquina() {
-  FORMATOS.forEach(f => {
+  [...FORMATOS, ...FORMATOS_MIL].forEach(f => {
     const b = document.getElementById('fmt-' + f);
     if (!b) return;
     const ok = formatoPermitido(state.maquina, f);
@@ -619,12 +658,24 @@ function selFormato(f) {
     return;
   }
   if (!state.maquina) { toast('Escolha primeiro a máquina', 'warn', 3000); return; }
+  // Trocou entre sacola de fardo e de milheiro: a cor e a quantidade não valem mais.
+  if (ehMil(f) !== ehMil(state.formato) && state.formato) {
+    state.cor = null; document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
+    setFardos(0);
+  }
   state.formato = f;
   document.querySelectorAll('.fmt-btn').forEach(e => e.classList.remove('selected'));
   document.getElementById('fmt-' + f).classList.add('selected');
+  modoMilheiro();
   atualizarPreview();
 }
 function selCor(k) {
+  // Cor de milheiro só com formato de milheiro (e vice-versa): a tela esconde
+  // a outra lista, isto é só a trava.
+  if (k.startsWith('MIL') !== ehMil(state.formato)) {
+    toast(state.formato ? 'Essa cor não é deste formato' : 'Escolha primeiro o formato', 'warn', 3000);
+    return;
+  }
   state.cor = k;
   document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
   document.getElementById('cor-' + k).classList.add('selected');
@@ -645,14 +696,20 @@ function resetSelecao() {
   document.querySelectorAll('.fmt-btn').forEach(e => e.classList.remove('selected'));
   document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
   document.getElementById('fardos-num').textContent = '0';
+  document.getElementById('mil-kg').value = '';
+  modoMilheiro();
   atualizarPreview();
 }
 
 function atualizarPreview() {
-  const pode = state.maquina && state.formato && state.cor && state.fardos >= 1;
+  const mil = ehMil(state.formato), kgMil = mil ? kgMilDigitado() : null;
+  const pode = state.maquina && state.formato && state.cor && state.fardos >= 1 && !(mil && Number.isNaN(kgMil));
   const el = document.getElementById('preview');
   if (!state.maquina && !state.formato && !state.cor && !state.fardos) {
     el.innerHTML = '<span>Selecione máquina, formato, cor e fardos</span>';
+  } else if (mil) {
+    const desc = `<b>${state.maquina || '—'}</b> · <b>${state.formato.replace('x',' × ')}</b> · <b>${state.cor ? corNome(state.cor) : '—'}</b> · ${txtMil(state.fardos || 0)}`;
+    el.innerHTML = `<span>${desc}</span><span class="kg">${Number.isNaN(kgMil) ? 'kg?' : kgMil ? fmtKg(kgMil) : 'milheiro'}</span>`;
   } else {
     const kg = state.fardos * KG_FARDO;
     const desc = `<b>${state.maquina || '—'}</b> · <b>${state.formato ? state.formato.replace('x',' × ') : '— × —'}</b> · <b>${state.cor ? corNome(state.cor) : '—'}</b> · ${state.fardos || 0} fardo(s)`;
@@ -766,21 +823,27 @@ function confirmarCorIncomum(aviso) {
 async function adicionarItem() {
   if (state.travado) return;
   if (!(state.maquina && state.formato && state.cor && state.fardos >= 1)) return;
-  const aviso = await checarCorIncomum();
+  const mil = ehMil(state.formato);
+  const kgMil = mil ? kgMilDigitado() : null;
+  if (mil && Number.isNaN(kgMil)) { toast('Peso inválido — deixe em branco se não pesou', 'error'); return; }
+  // Cor incomum: o milheiro não tem histórico para comparar (é novo).
+  const aviso = mil ? null : await checarCorIncomum();
   if (aviso) { const segue = await confirmarCorIncomum(aviso); if (!segue) return; }
   state.travado = true; document.getElementById('btn-add').disabled = true;
   try {
+    const corpo = { sessao_id: state.sessaoId, corKey: state.cor, formato: state.formato, maquina: state.maquina };
+    if (mil) { corpo.milheiros = state.fardos; corpo.kg = kgMil; } else corpo.fardos = state.fardos;
     const r = await fetch(URL_BASE + '/produto-acabado/item', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessao_id: state.sessaoId, corKey: state.cor, formato: state.formato, fardos: state.fardos, maquina: state.maquina }),
+      body: JSON.stringify(corpo),
     });
     const d = await r.json();
     if (!d.ok) throw new Error(d.erro || 'Erro ao adicionar');
     const e = d.etiqueta;
-    state.itens.unshift({ id: e.id, maquina: e.maquina, cor: e.material_key, nome: e.material_nome, formato: e.lote, fardos: e.qtd_sacos, peso: e.peso, sku: e.sku });
+    state.itens.unshift(itemDaEtiqueta(e));
     renderLista();
     atualizarBadgesPai();
-    toast(`➕ ${state.maquina} · ${corNome(state.cor)} ${state.formato} · ${state.fardos} fardo(s)`, 'success', 2200);
+    toast(`➕ ${state.maquina} · ${corNome(state.cor)} ${state.formato} · ${mil ? txtMil(state.fardos) : state.fardos + ' fardo(s)'}`, 'success', 2200);
     resetSelecao();   // limpa máquina/formato/cor/fardos para o próximo item (evita repetir seleção por engano)
   } catch (e) { toast('Erro: ' + e.message, 'error'); }
   finally { state.travado = false; atualizarPreview(); }
@@ -798,6 +861,20 @@ async function removerItem(id) {
   } catch (e) { toast('Erro ao remover: ' + e.message, 'error'); }
 }
 
+function itemDaEtiqueta(e) {
+  return { id: e.id, maquina: e.maquina, cor: e.material_key, nome: e.material_nome, formato: e.lote, fardos: e.qtd_sacos,
+           peso: e.peso, sku: e.sku, mil: e.sub_tipo === 'milheiro', kg_pesado: e.peso_bruto };
+}
+// Totais da lista: fardos/kg da casa e, à parte, os milheiros.
+function totaisLista() {
+  const casa = state.itens.filter(i => !i.mil), mil = state.itens.filter(i => i.mil);
+  const fardos = casa.reduce((a, i) => a + Number(i.fardos || 0), 0);
+  const kg     = casa.reduce((a, i) => a + Number(i.peso || 0), 0);
+  const mils   = mil.reduce((a, i) => a + Number(i.fardos || 0), 0);
+  const n = state.itens.length;
+  return `${n} ${n === 1 ? 'item' : 'itens'}` + (casa.length || !mils ? ` · ${fardos} fardo(s) · ${fmtKg(kg)}` : '')
+       + (mils ? ` · ${txtMil(mils)}` : '');
+}
 function renderLista() {
   const body = document.getElementById('list-body');
   if (!state.itens.length) {
@@ -807,9 +884,9 @@ function renderLista() {
       <div class="item">
         <div>
           <div class="nm"><span class="maq-tag">${i.maquina || '?'}</span> ${i.nome} · ${String(i.formato).replace('x',' × ')}</div>
-          <div class="dt">${i.fardos} fardo(s) × ${KG_FARDO}kg · ${i.sku}</div>
+          <div class="dt">${i.mil ? `${txtMil(i.fardos)} (pacote de 1.000)` : `${i.fardos} fardo(s) × ${KG_FARDO}kg`} · ${i.sku}</div>
         </div>
-        <div class="kg">${fmtKg(i.peso)}</div>
+        <div class="kg">${i.mil ? (Number(i.kg_pesado) > 0 ? fmtKg(i.kg_pesado) : txtMil(i.fardos)) : fmtKg(i.peso)}</div>
         <button class="item-x" onclick="removerItem('${i.id}')" title="Remover">✕</button>
       </div>`).join('');
   }
@@ -817,9 +894,7 @@ function renderLista() {
 }
 function atualizarResumo() {
   const nItens  = state.itens.length;
-  const fardos  = state.itens.reduce((a, i) => a + Number(i.fardos || 0), 0);
-  const kg      = state.itens.reduce((a, i) => a + Number(i.peso || 0), 0);
-  document.getElementById('list-resumo').textContent = `${nItens} ${nItens === 1 ? 'item' : 'itens'} · ${fardos} fardo(s) · ${fmtKg(kg)}`;
+  document.getElementById('list-resumo').textContent = totaisLista();
   document.getElementById('btn-fim').disabled = nItens === 0;
 }
 
@@ -833,13 +908,10 @@ function finalizar() {
     `${t ? t.nome : state.turno} · 📅 ${fmtDataBR(state.dataLanc)}`;
   document.getElementById('resumo-envio-itens').innerHTML = state.itens.map(i =>
     `<div class="rev-item">
-       <span><span class="maq-tag">${i.maquina || '?'}</span> ${corBolinha(i.cor)}${i.nome} · ${String(i.formato).replace('x',' × ')} · ${i.fardos} fardo(s)</span>
-       <span class="rev-kg">${fmtKg(i.peso)}</span>
+       <span><span class="maq-tag">${i.maquina || '?'}</span> ${corBolinha(i.cor)}${i.nome} · ${String(i.formato).replace('x',' × ')} · ${i.mil ? txtMil(i.fardos) : i.fardos + ' fardo(s)'}</span>
+       <span class="rev-kg">${i.mil ? 'milheiro' : fmtKg(i.peso)}</span>
      </div>`).join('');
-  const fardos = state.itens.reduce((a, i) => a + Number(i.fardos || 0), 0);
-  const kg     = state.itens.reduce((a, i) => a + Number(i.peso || 0), 0);
-  document.getElementById('resumo-envio-tot').textContent =
-    `${state.itens.length} ${state.itens.length === 1 ? 'item' : 'itens'} · ${fardos} fardo(s) · ${fmtKg(kg)}`;
+  document.getElementById('resumo-envio-tot').textContent = totaisLista();
   document.getElementById('modal-confirmar-envio').classList.add('on');
 }
 function fecharModalEnvio() {
@@ -910,9 +982,7 @@ async function restaurarSessaoAberta() {
     if (orfasCanceladas > 0) atualizarBadgesPai();
     if (!ativa) return;   // nada a retomar → permanece na seleção de turno
     state.sessaoId = ativa.id; state.turno = ativa.turno_codigo; state.dataLanc = ativa.data_lancamento || null;
-    state.itens = (ativa.etiquetas || []).slice().reverse().map(e => ({
-      id: e.id, maquina: e.maquina, cor: e.material_key, nome: e.material_nome, formato: e.lote, fardos: e.qtd_sacos, peso: e.peso, sku: e.sku,
-    }));
+    state.itens = (ativa.etiquetas || []).slice().reverse().map(itemDaEtiqueta);
     if (ativa.turno_codigo && TURNOS[ativa.turno_codigo]) {
       const nm = TURNOS[ativa.turno_codigo].nome;
       document.getElementById('list-turno').textContent = ativa.data_lancamento ? `${nm} · ${fmtDataBR(ativa.data_lancamento)}` : nm;

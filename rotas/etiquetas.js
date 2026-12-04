@@ -4,7 +4,7 @@
 
 const {
   CAPAS_CATALOGO, OUTRAS_CATALOGO, PA_CORES, PA_FORMATOS, PA_FORMATOS_POR_MAQUINA, PA_KG_FARDO,
-  PA_MAQUINAS, PA_TURNOS, fornecedorOutras, OUTRAS_BOBINA_MIN_KG, OUTRAS_BOBINA_MAX_KG,
+  PA_MAQUINAS, PA_MILHEIRO, PA_TURNOS, fornecedorOutras, OUTRAS_BOBINA_MIN_KG, OUTRAS_BOBINA_MAX_KG,
 } = require('../lib/config');
 const {
   dataLocalISO, gravarLogProducaoBipagem, hashSenha, logDesvio, logE, logI, logW,
@@ -17,7 +17,7 @@ const { gerarEPL, imprimir } = require('../lib/impressao');
 const { exigeCampos, jsonErr, jsonOk, lerBodyJson, NAO_TRATADA } = require('../lib/http');
 const {
   aplicarSubstituicao, chaveProduto, dadosReimpressao, idempotenciaGet, imprimirEPersistirEtiqueta,
-  materiaisPorSacos, mensagemProdutoTrocado, paSku, proximoSeqSessao, substituicaoAtiva,
+  materiaisPorSacos, mensagemProdutoTrocado, paSku, paSkuMilheiro, proximoSeqSessao, substituicaoAtiva,
 } = require('../lib/negocio');
 const { enviarBlingIndividualExtrusao } = require('../lib/turnos');
 const { TARAS_EIXO } = require('../lib/bobinas');
@@ -629,13 +629,56 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
   if (pathname === '/produto-acabado/item' && req.method === 'POST') {
     let body;
     try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
-    try { exigeCampos(body, ['sessao_id','corKey','formato','fardos','maquina']); }
+    try { exigeCampos(body, ['sessao_id','corKey','formato','maquina']); }
     catch(e) { return jsonErr(res, 400, e.message); }
 
     const sessaoIdPA = parseInt(body.sessao_id);
     const sessaoPA = dbStmts.getSessao.get(sessaoIdPA);
     if (!sessaoPA) return jsonErr(res, 404, 'Sessão não encontrada');
     if (sessaoPA.tipo !== 'produto-acabado') return jsonErr(res, 400, `Sessão #${sessaoIdPA} não é de produto acabado`);
+
+    // Sacola de MILHEIRO (04/12/2026, Gustavo): só P2, 38x48/29x39, Preta ou
+    // Verde (a cor da bobina AD), contada em milheiros (pacote de 1.000). O
+    // peso ainda não se sabe: kg informado (opcional) fica em peso_bruto só
+    // para aprender; peso = 0 para não entrar no kg de PA da casa.
+    const fmtMil = String(body.formato).toLowerCase().replace(/\s+/g, '');
+    if (PA_MILHEIRO.formatos.includes(fmtMil) || PA_MILHEIRO.cores[String(body.corKey).toUpperCase()]) {
+      const corKeyM = String(body.corKey).toUpperCase();
+      const corM = PA_MILHEIRO.cores[corKeyM];
+      if (!corM) return jsonErr(res, 400, `Sacola de milheiro é Preta ou Verde (cor recebida: ${body.corKey})`);
+      if (!PA_MILHEIRO.formatos.includes(fmtMil))
+        return jsonErr(res, 400, `Sacola de milheiro é ${PA_MILHEIRO.formatos.map(f => f.replace('x', ' × ')).join(' ou ')} (recebido: ${body.formato})`);
+      const maqM = String(body.maquina).toUpperCase();
+      if (maqM !== PA_MILHEIRO.maquina) return jsonErr(res, 400, `Sacola de milheiro só sai da ${PA_MILHEIRO.maquina}.`);
+      const mil = Number(body.milheiros);
+      if (!Number.isInteger(mil) || mil < 1 || mil > 999) return jsonErr(res, 400, 'Informe os milheiros (pacotes de 1.000), de 1 a 999');
+      let kgM = null;
+      if (body.kg !== undefined && body.kg !== null && body.kg !== '') {
+        kgM = Number(String(body.kg).replace(',', '.'));
+        if (!Number.isFinite(kgM) || kgM <= 0 || kgM > 5000) return jsonErr(res, 400, 'Peso inválido (deixe em branco se não pesou)');
+        kgM = Math.round(kgM * 10) / 10;
+      }
+      const skuM = paSkuMilheiro(corKeyM, fmtMil);
+      const seqM = getProximoSeq('produto-acabado');
+      const idM  = 'P' + String(seqM).padStart(7, '0');
+      const seqSessaoM = proximoSeqSessao(sessaoIdPA);
+      makeTransaction(() => {
+        dbStmts.insertEtiqueta.run({
+          id: idM, seq: seqM, seq_sessao: seqSessaoM, tipo: 'produto-acabado', sub_tipo: 'milheiro',
+          material_key: corKeyM, material_nome: corM.nome, material_label: corM.label, cor: corM.nome,
+          fornecedor: sessaoPA.fornecedor || (PA_TURNOS[sessaoPA.turno_codigo] && PA_TURNOS[sessaoPA.turno_codigo].nome) || 'PRODUTO ACABADO',
+          lote: fmtMil, peso: 0, qtd_sacos: mil, codigo: skuM, sku: skuM, status: 'bipada', ref_id: null,
+          hora_impressao: new Date().toISOString(), sessao_id: sessaoIdPA, impressora: null,
+          operador: null, maquina: maqM, largura: null, tipo_bobina: null,
+          turno_codigo: sessaoPA.turno_codigo || null, peso_bruto: kgM, tara: null,
+        });
+        incrementaSeq('produto-acabado', seqM);
+      })();
+      logI('produto-acabado', `Item ${idM}: [${maqM}] milheiro ${corM.nome} ${fmtMil} ${mil} milheiro(s)`
+        + (kgM ? ` · ${kgM} kg` : '') + ` [SKU ${skuM}] (sessão #${sessaoIdPA})`);
+      try { gravarLogProducaoBipagem(dbStmts.getEtiqueta.get(idM)); } catch(e) {}
+      return jsonOk(res, { etiqueta: dbStmts.getEtiqueta.get(idM) });
+    }
 
     const corKey = String(body.corKey).toUpperCase();
     if (!PA_CORES[corKey]) return jsonErr(res, 400, `Cor inválida: ${corKey} (use AM, BC, PT ou REC)`);

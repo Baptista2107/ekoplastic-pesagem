@@ -2,11 +2,13 @@
 
 Pedido do Gustavo: o Vinicius cadastrou as bobinas de alta densidade (pesadas em Outras pesagens, etiqueta O) e o coletor precisa dar baixa nelas. Até aqui a Retirada de bobinas só aceitava etiqueta E e recusava a O com "não é bobina de extrusão".
 
-O Gustavo respondeu que a sacola de milheiro é cortada **na P1 ou na P2**. Por isso a bobina AD entra no mesmo fluxo da bobina da extrusão:
-- bipa no coletor;
-- escolhe a sacoleira;
-- fica montada;
-- informa os fardos no fim de turno e no ✓ Bobina finalizou.
+Decisões do Gustavo (04/12, a 2ª valendo sobre a 1ª):
+- a bobina AD roda **só na P2**: 1,52 m corta 38x48, 1,16 m corta 29x39;
+- a sacola é de **milheiro**: pacote de 1.000, vendida por milheiro, não em fardo de 25 kg;
+- a cor da sacola é a da bobina (Preta ou Verde);
+- o peso do milheiro ainda não se sabe: lançar por milheiro.
+
+A bobina AD entra no fluxo da bobina da extrusão (bipa, monta na P2, fica montada). No fim de turno e no ✓ Bobina finalizou o coletor pergunta **quantos milheiros fecharam**.
 
 ## O que mudou
 
@@ -30,21 +32,26 @@ O Gustavo respondeu que a sacola de milheiro é cortada **na P1 ou na P2**. Por 
 - **A pesagem continua contando a AD:** a sessão de Outras pesagens passou a contar a etiqueta `consumida`, como o recebimento e a extrusão (`sessaoContaConsumida`). Assim total, resumo e reenvio mantêm a AD depois que ela vai para a sacoleira. Até hoje nenhuma etiqueta O tinha ficado consumida (conferido na cópia do banco em 04/12), então aparas e resíduos não mudam.
 - **Leitor do Mini PC:** bipar de novo uma O que já foi para a sacoleira dá 409. Antes ela voltava a "bipada" (estoque) com a bobina montada.
 
+- **Milheiros no coletor:** a parte da AD grava `fardos = pacotes = milheiros`, sem soltos (`lerParteAD`). A etiqueta O encerrada fica com `fardos = pacotes = total de milheiros`. Sem trava de kg (não há kg por milheiro conhecido) e sem rendimento %. No histórico do turno os milheiros ficam fora dos pacotes/kg da sacoleira (`milheiros_turno`).
+- **PA de milheiro (tela Produto acabado):** formatos 38x48 e 29x39 só na P2, cores Preta/Verde (`MILPT`/`MILVER`), quantidade em milheiros, kg opcional. A etiqueta P sai com `sub_tipo = 'milheiro'`, `qtd_sacos = milheiros`, `peso = 0` (não entra no kg de PA da casa) e o kg digitado em `peso_bruto`, para aprender o peso. No Bling vai no mesmo pedido de compra do turno, na variação do produto que o Vinicius cadastrou ("SACOLA DE MILHEIRO VERDE", pai 16745517570; SKU `MILHEIRO.PRETO.38X48` etc.), com quantidade = milheiros e R$ 1,00.
+
 ## O que foi decidido sem perguntar (dá para mudar)
 
-- **Fardos da AD seguem a regra da casa:** fardo = 5 pacotes; a trava de kg por tempo e a de kg acima do peso da bobina continuam valendo.
-- **Soltos:** a AD não herda pacotes soltos de bobina E, nem a E herda da AD (formatos diferentes), pela regra `herdaSoltos` de sempre.
+- **Soltos:** a AD não tem soltos; a E montada depois dela começa do zero.
 - **Refugo:** a AD não volta como refugo pelo coletor. Se sobrar bobina, sai pelo ✓ Bobina finalizou.
 
 ## O que NÃO foi feito
 
 - **Saldo do Bling:** a baixa pelo coletor não mexe no Bling, nem na AD nem na E (`baixa_bobina_bling` desligado no Mini PC, conferido em 04/12). O saldo da AD no Bling continua com as bobinas já cortadas até alguém lançar a saída lá.
-- **Corrigir parte de AD no resumo do turno:** a janela de correção mostra só o formato da bobina. Não há teste de navegador para esse caminho; o servidor recusa outro formato.
+- **Corrigir parte de AD no resumo do turno:** a janela pede milheiros e mostra só o formato da bobina. Testado pela API; sem teste de navegador.
+- **Tela de PA de milheiro:** testada pela API (`testes/pa-milheiro.js`); sem teste de navegador.
+- **Comprimento do CLP da P2 nos formatos 38x48/29x39:** medir nas primeiras bobinas AD e registrar em `sac_comprimento_formato`.
 - **Cancelar a sessão de Outras pesagens com a AD já na sacoleira:** a etiqueta consumida fica de fora do cancelamento, como acontece com a E.
 
 ## Testes
 
-- `testes/bobina-ad-coletor.js` (26 verificações, pela API). Vermelho no código de antes. Pegou 11 de 11 estragos; 2 deles vieram de buracos achados na 1ª rodada e fechados no teste.
+- `testes/bobina-ad-coletor.js` (29 verificações, pela API). Vermelho no código de antes (8 falhas depois da mudança para só P2 e milheiros).
+- `testes/pa-milheiro.js` (16 verificações). Vermelho no código de antes (4 falhas).
 - `testes/navegador/bobina_ad_coletor.py` (TC60 360x640 e 390x844). Vermelho no código de antes, 6 rodadas verdes seguidas.
 
 ## VPS

@@ -1,7 +1,7 @@
 """Teste de navegador da bobina alta densidade no coletor (04/12/2026, Gustavo).
 
-A bobina AD (etiqueta O, comprada da IKATUPLAST) monta na P1 ou na P2 como a
-bobina da extrusão, com formato fixo (1,52 → 38x48) e sem Trocar formato nem
+A bobina AD (etiqueta O, comprada da IKATUPLAST) monta SÓ na P2, com formato
+fixo (1,52 → 38x48), conta MILHEIROS (sem soltos) e não tem Trocar formato nem
 REFUGO. Sobe o server.js de verdade com banco temporário (nada do Mini PC),
 cria as bobinas, abre o turno pela API e dirige a tela no Chromium da VPS. Não
 entra no rodar-todos.js (o Mini PC não tem navegador de teste).
@@ -13,7 +13,8 @@ Confere em 360x640 (TC60) e 390x844:
   1. a leitura mostra ALTA DENSIDADE 1,52, "Comprada · IKATUPLAST", sem extrusora;
   2. montada na P2, o card diz ALTA DENSIDADE, corta 38 × 48 e só tem
      "✓ Bobina finalizou" (sem Trocar formato e sem REFUGO);
-  3. no ✓ Bobina finalizou o formato vem 38 × 48, sem "Outro";
+  3. no ✓ Bobina finalizou o formato vem 38 × 48, sem "Outro", e a pergunta é
+     MILHEIROS, sem os chips de pacotes soltos;
   4. a próxima bobina escolhe entre os formatos da P2 (sem 38 × 48, nada marcado);
   5. a bobina E seguinte volta a ter Trocar formato e REFUGO;
   6. nada passa da largura da tela.
@@ -129,6 +130,9 @@ def rodada(pw, larg, alt, porta):
         fv = pg.locator("#md-fmt-v").inner_text() if pg.locator("#md-fmt-v").count() else ""
         ok(fv.startswith("38 × 48") and pg.locator("#md-outro").count() == 0,
            f"[{larg}] finalizou: formato 38 × 48 decidido, sem Outro ({fv!r})")
+        mod = pg.locator(".modal").first.inner_text() if pg.locator(".modal").count() else ""
+        ok("MILHEIROS FECHADOS" in mod and pg.locator(".modal .soltos .chip").count() == 0,
+           f"[{larg}] finalizou pergunta MILHEIROS, sem pacotes soltos: {mod[:160]!r}")
         pg.screenshot(path=str(OUT / f"ad_{larg}x{alt}_fardos.png"))
         if pg.locator("#md-fardos").count():
             pg.locator("#md-fardos").fill("4"); pg.locator("#md-ok").click()
@@ -146,6 +150,9 @@ def rodada(pw, larg, alt, porta):
         except Exception: pass
         e = etq("O9980001")
         ok(e[2] is not None and e[3] == "38x48", f"[{larg}] AD encerrada em 38x48: {e}")
+        c = sqlite3.connect(db)
+        pc = c.execute("SELECT pacotes, fardos FROM etiquetas WHERE id='O9980001'").fetchone(); c.close()
+        ok(pc == (4, 4), f"[{larg}] AD fechou com 4 milheiros: {pc}")
         s, d = api(base, "GET", "/bobinas/abertas")
         p2 = next((x for x in (d or {}).get("sacoleiras", []) if x["sacoleira"] == "P2"), {})
         ok(p2.get("formato_proximo") == "35x45", f"[{larg}] P2 pedindo a próxima em 35x45: {p2.get('formato_proximo')}")
