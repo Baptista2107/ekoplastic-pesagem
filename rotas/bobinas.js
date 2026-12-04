@@ -785,7 +785,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (!sac) return jsonErr(res, 400, 'Sacoleira inválida (P1 ou P2)');
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina aberta`);
-    if (lerFardos(body.fardos) === null) return jsonErr(res, 400, `Informe quantos fardos a bobina ${a.id} deu`);
+    if (lerFardos(body.fardos) === null) return jsonErr(res, 400, `Informe quantos ${ehBobinaAD(a) ? 'milheiros' : 'fardos'} a bobina ${a.id} deu`);
     // Bobina AD não volta como refugo (04/12/2026): o refugo é repesado em
     // Outras pesagens como bobina da extrusão. Se sobrou, finalize sem "acabou".
     if (body.refugo === true && ehBobinaAD(a))
@@ -900,7 +900,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // fardos opcional desde 06/10/2026 (dá para corrigir só o formato).
     const novos = (body.fardos === undefined || body.fardos === null || body.fardos === '')
       ? (Number(parte.fardos) || 0) : lerFardos(body.fardos);
-    if (novos === null) return jsonErr(res, 400, 'Fardos deve ser um número de 0 a 999');
+    if (novos === null) return jsonErr(res, 400, `${ehBobinaAD(dbStmts.getEtiqueta.get(parte.etiqueta_id)) ? 'Milheiros' : 'Fardos'} deve ser um número de 0 a 999`);
     // FORMATO (06/10/2026, Gustavo — caso E0001823: setup trocado com a
     // máquina parada, bobina encerrada em seguida e gravada no formato novo).
     // Só os formatos da máquina; vira formato_origem 'corrigido', que a VPS

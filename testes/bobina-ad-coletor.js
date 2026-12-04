@@ -163,6 +163,10 @@ async function p(maq) {
     ok(r.status === 409 && r.body.ocupada === true && etq('E9970001').status === 'bipada',
        'P2 com a AD montada recusa uma bobina E', r.body);
 
+    // mensagens da API em milheiros (revisor 04/12)
+    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', formato: '38x48' });
+    ok(r.status === 400 && /quantos milheiros/.test(r.body.erro || ''), 'finalizar a AD sem quantidade: pede milheiros', r.body);
+
     // 6. trocar formato e refugo
     r = await req('POST', '/bobinas/trocar-formato', { sacoleira: 'P2', fardos: 1, soltos: 0, formato: '38x48', formato_novo: '30x40' });
     const nPartes = () => comBanco(db => db.prepare(`SELECT COUNT(*) n FROM bobina_parciais WHERE etiqueta_id = 'O9970001'`).get().n);
@@ -193,6 +197,8 @@ async function p(maq) {
     ok(e1f.encerrada_em && e1f.encerrada_motivo === 'troca' && e1f.formato_cortado === '38x48'
        && e1f.pacotes === 7 && e1f.fardos === 7,
        'AD encerrada como acabou, 38x48, 7 milheiros no total (fardos = milheiros)', e1f);
+    r = await req('POST', '/bobinas/parcial/editar', { parte_id: partes[0].id, fardos: 'x' });
+    ok(r.status === 400 && /^Milheiros deve/.test(r.body.erro || ''), 'corrigir a parte da AD com valor inválido: fala em milheiros', r.body);
     // corrigir a parte do turno A: 5 milheiros (soltos mandados são ignorados)
     r = await req('POST', '/bobinas/parcial/editar', { parte_id: partes[0].id, fardos: 5, soltos: 3 });
     const pc0 = comBanco(db => db.prepare(`SELECT fardos, pacotes, soltos_fim FROM bobina_parciais WHERE id = ?`).get(partes[0].id));

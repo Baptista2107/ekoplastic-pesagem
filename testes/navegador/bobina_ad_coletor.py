@@ -121,6 +121,15 @@ def rodada(pw, larg, alt, porta):
         ok(bts == ["✓ Bobina finalizou"], f"[{larg}] card da AD só com ✓ Bobina finalizou: {bts}")
         ok(larga(), f"[{larg}] nada passa da largura com a AD montada")
         pg.screenshot(path=str(OUT / f"ad_{larg}x{alt}_montada.png"))
+        # 2b. fim de turno com a AD montada: o botão diz milheiros (revisor 04/12)
+        pg.evaluate("() => { const a = ABERTAS.find(x => x.sacoleira === 'P2'); perguntarFardos(a.bobina, 'P2', 'turno'); }")
+        try: pg.wait_for_selector("#md-ok")
+        except Exception: pass
+        bt = pg.locator("#md-ok").inner_text() if pg.locator("#md-ok").count() else ""
+        ok("milheiros" in bt.lower() and "fardos" not in bt.lower(), f"[{larg}] fim de turno da AD: botão diz milheiros ({bt!r})")
+        if pg.locator("#md-cancelar").count(): pg.locator("#md-cancelar").click()
+        try: pg.wait_for_selector(".modal-fundo", state="detached")
+        except Exception: pass
         # 3. ✓ Bobina finalizou. A bobina "montou há 3 h": com segundos de
         # montada, a trava de fardos por tempo da tela barra os 4 fardos.
         c = sqlite3.connect(db)

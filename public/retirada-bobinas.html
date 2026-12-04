@@ -603,7 +603,7 @@ function perguntarFardos(bob, sac, modo){
     const ini = ad ? 0 : (Number(bob.soltos_inicio)||0);
     let soltos = editarM ? (Number(ed.soltos)||0) : 0;
     const tit = editarM ? ('✎ Corrigir lançamento · Sacoleira '+sac) : refugoM ? ('♻ REFUGO · Sacoleira '+sac) : setup ? ('Troca de formato na mesma bobina · '+sac) : turno ? ('Fim do turno · Sacoleira '+sac) : modo==='troca' ? ('Troca na Sacoleira '+sac) : ('Bobina finalizou · Sacoleira '+sac);
-    const acao = editarM ? 'Salvar correção' : refugoM ? '♻ Mandar para REFUGO' : setup ? 'Avançar: escolher o formato novo' : turno ? 'Registrar fardos do turno' : modo==='troca' ? 'Confirmar troca' : 'Finalizar bobina';
+    const acao = editarM ? 'Salvar correção' : refugoM ? '♻ Mandar para REFUGO' : setup ? 'Avançar: escolher o formato novo' : turno ? (ad ? 'Registrar milheiros do turno' : 'Registrar fardos do turno') : modo==='troca' ? 'Confirmar troca' : 'Finalizar bobina';
     const chips=permitidos.map(f=>'<button class="chip'+(cands.includes(f)&&cands.length<permitidos.length?' cand':'')+
       (f===escolhido?' sel':'')+'" data-f="'+esc(f)+'">'+esc(f.replace('x',' × '))+'</button>').join('');
     fundo.innerHTML='<div class="modal">'+
