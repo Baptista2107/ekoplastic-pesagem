@@ -17,7 +17,10 @@ Confere em 360x640 (TC60) e 390x844:
      MILHEIROS, sem os chips de pacotes soltos;
   4. a próxima bobina escolhe entre os formatos da P2 (sem 38 × 48, nada marcado);
   5. a bobina E seguinte volta a ter Trocar formato e REFUGO;
-  6. nada passa da largura da tela.
+  6. nada passa da largura da tela;
+  7. corrigir pelo histórico (revisão de 04/12): a parte da AD, com a E
+     montada, só oferece o formato da AD; a parte da E, com outra AD
+     montada, oferece os formatos da P2 ("Outro").
 Na tela de antes, falha já no item 1. Sai 1 se falhar."""
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, time, urllib.request
 from datetime import datetime, timezone
@@ -67,6 +70,10 @@ def rodada(pw, larg, alt, porta):
                      hora_impressao, cor, largura, tipo_bobina, maquina, operador)
                      VALUES ('E9980001', 9980001, 'extrusao', 'BOBINA', '-', '-', 400, 'E9980001', 'BOB-TESTE', 'bipada', ?,
                              'BRANCO', '1,75', 'LISA', 'E1', 'TESTE')""", (agora,))
+        c.execute("""INSERT INTO etiquetas (id, seq, tipo, material_key, material_nome, fornecedor, lote, peso, codigo, sku,
+                     status, hora_impressao, hora_bipagem, cor, sessao_id)
+                     VALUES ('O9980002', 9980002, 'outras', 'BOBINA_AD', 'Bobina AD Verde 1,16', 'IKATUPLAST', '-', 237,
+                             'O9980002', 'BOB.VER.1,16', 'bipada', ?, ?, 'Verde', ?)""", (agora, agora, ses))
         c.commit(); c.close()
         s, _ = api(base, "POST", "/bobinas/turno-corte/iniciar", {"turno": "A", "maquinas": ["P2"]})
         ok(s == 200, f"[{larg}] turno A aberto na P2")
@@ -163,6 +170,38 @@ def rodada(pw, larg, alt, porta):
         ok(bts == ["✓ Bobina finalizou", "Trocar formato", "♻ REFUGO"] and "ALTA DENSIDADE" not in card.inner_text(),
            f"[{larg}] bobina E: Trocar formato e REFUGO de volta: {bts} · E9980001={etq('E9980001')} · "
            f"sacs={pg.locator('#sacs').inner_text()[:200]!r}")
+        # 7a. corrigir a parte da AD com a E montada: só 38x48, sem "Outro"
+        pg.evaluate("carregarHistorico()")
+        try: pg.wait_for_function("HIST['P2|O9980001'] && HIST['P2|O9980001'].partes_turno.length")
+        except Exception: pass
+        pg.evaluate("() => { editarBobina('P2','O9980001'); }")
+        try: pg.wait_for_selector("#md-fardos")
+        except Exception: pass
+        fv = pg.locator("#md-fmt-v").inner_text() if pg.locator("#md-fmt-v").count() else ""
+        ok(fv.startswith("38 × 48") and pg.locator("#md-outro").count() == 0,
+           f"[{larg}] corrigir a parte da AD com a E montada: só 38 × 48, sem Outro ({fv!r})")
+        if pg.locator("#md-cancelar").count(): pg.locator("#md-cancelar").click()
+        # 7b. E sai (2 fardos), entra outra AD; corrigir a parte da E: formatos da P2
+        c = sqlite3.connect(db)
+        c.execute("UPDATE etiquetas SET baixa_em = ? WHERE id = 'E9980001'",
+                  (datetime.fromtimestamp(time.time() - 3 * 3600, timezone.utc).isoformat().replace("+00:00", "Z"),))
+        c.commit(); c.close()
+        s, d = api(base, "POST", "/bobinas/finalizar", {"sacoleira": "P2", "fardos": 2, "soltos": 0, "formato": "35x45",
+                                                         "acabou": True, "formato_proximo": "35x45"})
+        ok(s == 200, f"[{larg}] E finalizada com 2 fardos em 35x45: {d}")
+        montar("O9980002", "HOZANA")
+        pg.evaluate("carregarHistorico()")
+        try: pg.wait_for_function("HIST['P2|E9980001'] && HIST['P2|E9980001'].partes_turno.length && ABERTAS.some(a => a.bobina_ad)")
+        except Exception: pass
+        pg.evaluate("() => { editarBobina('P2','E9980001'); }")
+        try: pg.wait_for_selector("#md-fardos")
+        except Exception: pass
+        tem_outro = pg.locator("#md-outro").count() == 1
+        if tem_outro: pg.locator("#md-outro").click()
+        chips = [x.strip() for x in pg.locator("#md-fmts .chip").all_inner_texts()]
+        ok(tem_outro and "30 × 45" in chips and "38 × 48" not in chips,
+           f"[{larg}] corrigir a parte da E com a AD montada: Outro com os formatos da P2 ({chips})")
+        if pg.locator("#md-cancelar").count(): pg.locator("#md-cancelar").click()
         ok(not erros, f"[{larg}] sem erro de JS: {erros}")
         br.close()
     finally:

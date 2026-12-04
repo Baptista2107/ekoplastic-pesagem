@@ -635,6 +635,13 @@ function selMaquina(mq) {
     const f = state.formato;
     state.formato = null;
     document.querySelectorAll('.fmt-btn').forEach(e => e.classList.remove('selected'));
+    // Era sacola de milheiro: a cor (Preta/Verde de milheiro) e os milheiros
+    // não valem para a sacola de fardo.
+    if (ehMil(f)) {
+      state.cor = null; document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
+      setFardos(0); document.getElementById('mil-kg').value = '';
+    }
+    modoMilheiro();
     toast(`⚠ ${f.replace('x',' × ')} não é produzido na ${mq} — escolha outro formato`, 'warn', 4500);
   }
   marcarFormatosDaMaquina();
@@ -659,7 +666,7 @@ function selFormato(f) {
   }
   if (!state.maquina) { toast('Escolha primeiro a máquina', 'warn', 3000); return; }
   // Trocou entre sacola de fardo e de milheiro: a cor e a quantidade não valem mais.
-  if (ehMil(f) !== ehMil(state.formato) && state.formato) {
+  if (ehMil(f) !== !!state.quickMil) {
     state.cor = null; document.querySelectorAll('.cor-btn').forEach(e => e.classList.remove('selected'));
     setFardos(0);
   }

@@ -565,8 +565,12 @@ function travaFardos(bob, kgTotal, kgTempo){
 function perguntarFardos(bob, sac, modo){
   return new Promise(resolve=>{
     const ent=ABERTAS.find(a=>a.sacoleira===sac)||{};
-    const permitidos=ent.permitidos||[];
     const fmt=bob.formato||{};
+    // Formatos que valem para ESTA bobina (04/12/2026): a AD só corta o dela;
+    // corrigindo uma E com a AD montada, os da máquina (o `permitidos` da
+    // sacoleira seria o da AD).
+    const permitidos=ehAD(bob)?(fmt.sugerido?[fmt.sugerido]:(ent.permitidos||[]))
+                    :(ent.bobina_ad?(ent.formatos_maquina||[]):(ent.permitidos||[]));
     const cands=fmt.candidatos||[];
     let escolhido=fmt.sugerido||null;
     const corNome=(bob.cor_pa&&bob.cor_pa.nome)||bob.cor||'';
