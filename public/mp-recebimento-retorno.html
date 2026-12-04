@@ -2190,45 +2190,45 @@ function gerarTokenMP() {
 }
 
 // Garante que existe uma sessão aberta pro modo atual. Cria se não tiver.
-// Abertura em voo fica em _sessaoAbrindo: a correção da nota espera por ela
-// (revisão do ad181c6: NF ✎ durante a 1ª impressão gravava só na tela e a
-// sessão nascia com a nota antiga).
-const _sessaoAbrindo = {};
-let _erroAbrirSessao = null;
+// A abertura em voo fica na própria função (garantirSessao.abrindo): a
+// correção da nota espera por ela (revisão do ad181c6: NF ✎ durante a 1ª
+// impressão gravava só na tela e a sessão nascia com a nota antiga). O
+// motivo de uma recusa do servidor fica em garantirSessao.erro (semSessao).
+// Tudo dentro da função: testes/pin-por-frame.js a extrai sozinha.
 function garantirSessao(tipo, fornecedor) {
   const key = tipo === 'retorno' ? 'sessaoRetorno' : 'sessaoRecebimento';
   if (estado[key]) return Promise.resolve(estado[key]);
-  if (_sessaoAbrindo[tipo]) return _sessaoAbrindo[tipo];
-  const p = _abrirSessao(tipo, fornecedor, key);
-  _sessaoAbrindo[tipo] = p;
-  p.finally(() => { if (_sessaoAbrindo[tipo] === p) delete _sessaoAbrindo[tipo]; });
+  const voo = garantirSessao.abrindo || (garantirSessao.abrindo = {});
+  if (voo[tipo]) return voo[tipo];
+  garantirSessao.erro = null;
+  const p = (async () => {
+    try {
+      const r = await fetch(URL_SESSAO, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null),
+                               nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null,
+                               nota_chave:  tipo === 'recebimento' ? (estado.notaChave || null) : null }),
+      });
+      const d = await r.json();
+      // Recusa do servidor (ex.: nota recusada) diz o motivo, não "conexão".
+      if (!d.ok) { if (r.status === 400 && d.erro) garantirSessao.erro = d.erro; throw new Error(d.erro || 'falha ao abrir sessão'); }
+      estado[key] = d.sessao_id;
+      // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
+      // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
+      // do "trocar", quem entrava trabalhava na sessão de outro sem a caixa.
+      estado.sessaoInfo = estado.sessaoInfo || {};
+      estado.sessaoInfo[tipo] = { operador: window.EKO_RESPONSAVEL || null, inicio: new Date().toISOString(), itens: 0 };
+      console.log(`Sessão ${tipo} aberta: #${d.sessao_id}`);
+      return d.sessao_id;
+    } catch(e) {
+      console.warn('Erro ao abrir sessão:', e.message);
+      return null;   // quem chama não envia o item sem sessão (enviarNaSessao → semSessao)
+    }
+  })();
+  voo[tipo] = p;
+  p.then(() => { if (voo[tipo] === p) delete voo[tipo]; });
   return p;
-}
-async function _abrirSessao(tipo, fornecedor, key) {
-  _erroAbrirSessao = null;
-  try {
-    const r = await fetch(URL_SESSAO, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null),
-                             nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null,
-                             nota_chave:  tipo === 'recebimento' ? (estado.notaChave || null) : null }),
-    });
-    const d = await r.json();
-    // Recusa do servidor (ex.: nota recusada) diz o motivo, não "conexão".
-    if (!d.ok) { if (r.status === 400 && d.erro) _erroAbrirSessao = d.erro; throw new Error(d.erro || 'falha ao abrir sessão'); }
-    estado[key] = d.sessao_id;
-    // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
-    // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
-    // do "trocar", quem entrava trabalhava na sessão de outro sem a caixa.
-    estado.sessaoInfo = estado.sessaoInfo || {};
-    estado.sessaoInfo[tipo] = { operador: window.EKO_RESPONSAVEL || null, inicio: new Date().toISOString(), itens: 0 };
-    console.log(`Sessão ${tipo} aberta: #${d.sessao_id}`);
-    return d.sessao_id;
-  } catch(e) {
-    console.warn('Erro ao abrir sessão:', e.message);
-    return null;   // quem chama não envia o item sem sessão (enviarNaSessao → semSessao)
-  }
 }
 
 // Envia um item da sessão; se o servidor responder 409 sessao_fechada (a
@@ -2236,8 +2236,9 @@ async function _abrirSessao(tipo, fornecedor, key) {
 // revisão dos cartões), a lista local é de uma sessão que não existe mais:
 // zera, abre outra e repete UMA vez. enviar(sid) devolve o fetch.
 function semSessao() {
-  const e = new Error(_erroAbrirSessao
-    ? `o servidor recusou: ${_erroAbrirSessao} — nada foi gravado nem impresso`
+  const recusa = typeof garantirSessao === 'function' && garantirSessao.erro;
+  const e = new Error(recusa
+    ? `o servidor recusou: ${recusa} — nada foi gravado nem impresso`
     : 'não deu para abrir a sessão — nada foi gravado nem impresso; confira a conexão e tente de novo');
   e.semSessao = true;
   return e;
@@ -2369,7 +2370,8 @@ async function confirmarNota(valor, chave) {
   if (!nf.ok) { erroNota(nf.erro); beepWarn(); return false; }
   _nfGravando = true;
   try {
-    if (_sessaoAbrindo.recebimento) { try { await _sessaoAbrindo.recebimento; } catch (e) {} }
+    const abrindo = garantirSessao.abrindo && garantirSessao.abrindo.recebimento;
+    if (abrindo) { try { await abrindo; } catch (e) {} }
     const sid = estado.sessaoRecebimento;
     if (sid) {
       let d;
