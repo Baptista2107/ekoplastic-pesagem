@@ -109,11 +109,17 @@ function tirarPedidoDoHook() {
 
 // rodar-todos.js: grava se foi o pre-push que pediu para ESTE commit, a pasta
 // estava intocada no começo, limpa no fim, e o HEAD é o mesmo.
-function gravar(pedido, inicio, fim) {
+// A pasta era o commit pedido do começo ao fim da suíte (vale também para o
+// mapa dos testes por função, tools/mapa-testes.js, 04/12/2026).
+function pastaEraOCommit(pedido, inicio, fim) {
   if (!pedido || !inicio || !fim || !inicio.intocada || !fim.limpa ||
       inicio.head !== fim.head) return false;
-  try { if (git(['rev-parse', `${pedido}^{commit}`]) !== fim.head) return false; }
+  try { return git(['rev-parse', `${pedido}^{commit}`]) === fim.head; }
   catch (e) { return false; }
+}
+
+function gravar(pedido, inicio, fim) {
+  if (!pastaEraOCommit(pedido, inicio, fim)) return false;
   try {
     fs.mkdirSync(pasta(), { recursive: true });
     const tmp = path.join(pasta(), `.${fim.chave}.${process.pid}`);
@@ -147,7 +153,7 @@ function limparVencidas() {
   } catch (e) { /* pasta ainda não existe */ }
 }
 
-module.exports = { chave, estado, gravar, jaAprovado, limparVencidas, pasta, tirarPedidoDoHook };
+module.exports = { chave, estado, gravar, jaAprovado, limparVencidas, pasta, pastaEraOCommit, tirarPedidoDoHook };
 
 if (require.main === module) {
   const [cmd, commit] = process.argv.slice(2);

@@ -16,6 +16,19 @@
 # verde AQUI, na pasta temporaria do commit (EKO_APROVADOS_GRAVAR), nunca no
 # clone — ver testes/_aprovados.js. Commit sem esse arquivo (anterior a 16/11)
 # sempre roda.
+#
+# SO A AREA MEXIDA (04/12/2026, Gustavo: "somente por bloco"): com o mapa dos
+# testes (tools/mapa-testes.js, medido na ultima suite inteira verde deste
+# hook e guardado junto do .git comum, fora da arvore), roda so os arquivos de
+# teste que executaram as funcoes mudadas / abriram os arquivos mudados, e diz
+# numa linha "testes da AREA: N de M (motivo)". Na duvida (sem mapa, mapa
+# velho, infraestrutura, arquivo que nenhum teste usou, area > 60%) diz
+# "suite INTEIRA (motivo)" e roda tudo como antes. A rodada da area NAO grava
+# a marca de aprovado (ela quer dizer suite inteira); a suite inteira verde
+# REFAZ o mapa. Depois da area, a conferencia (rodar-todos sai com 3) manda a
+# suite inteira se os trechos mudados nao rodaram nos testes escolhidos.
+# Commit sem tools/mapa-testes.js: suite inteira, como antes.
+# Decisao: docs/decisoes/2026-12-04-testes-por-funcao-pesagem.md
 set -u
 raiz=$(git rev-parse --show-toplevel)
 # Push saindo de um worktree ligado: o git exporta GIT_DIR=<repo>/.git/worktrees/<wt>
@@ -24,7 +37,8 @@ raiz=$(git rev-parse --show-toplevel)
 # bobina-alta-densidade). Daqui para baixo o git acha o repo pelo -C/cwd.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_PREFIX
 zeros=0000000000000000000000000000000000000000
-while read -r _lref lsha _rref _rsha; do
+mapas="$(git -C "$raiz" rev-parse --path-format=absolute --git-common-dir)/eko-mapa-testes"
+while read -r _lref lsha _rref rsha; do
     [ "$lsha" = "$zeros" ] && continue          # apagando ramo remoto: nada a testar
     tmp=$(mktemp -d)
     trap 'git -C "$raiz" worktree remove --force "$tmp" >/dev/null 2>&1; rm -rf "$tmp"' EXIT
@@ -35,10 +49,53 @@ while read -r _lref lsha _rref _rsha; do
         trap - EXIT
         continue
     fi
+    mapa_gravar=""
+    if [ -f "$tmp/tools/mapa-testes.js" ]; then
+        mapa_gravar="$mapas"
+        # base: o que o remoto ja tem deste ramo; ramo novo: merge-base com o
+        # origin/main. So aparece na mensagem: a escolha compara com o commit
+        # do MAPA (ver tools/mapa-testes.js).
+        if [ "$rsha" != "$zeros" ] && git -C "$raiz" cat-file -e "$rsha^{commit}" 2>/dev/null; then
+            base=$rsha
+        else
+            base=$(git -C "$raiz" merge-base origin/main "$lsha" 2>/dev/null || true)
+        fi
+        plano=$(mktemp)
+        escolha=$(cd "$tmp" && timeout 120 node tools/mapa-testes.js escolher --topo "$lsha" \
+                  ${base:+--base "$base"} --mapas "$mapas" --plano "$plano" 2>/dev/null </dev/null)
+        modo=$(printf '%s\n' "$escolha" | sed -n 1p)
+        msg=$(printf '%s\n' "$escolha" | sed -n 2p)
+        lista=$(printf '%s\n' "$escolha" | sed -n 3p)
+        if [ "$modo" = AREA ]; then
+            echo "$msg"
+            rc=0
+            if [ -n "$lista" ]; then
+                # shellcheck disable=SC2086  # nomes de arquivo de teste, sem espaco
+                saida=$(cd "$tmp" && EKO_MAPA_CONFERIR="$plano" timeout 900 node testes/rodar-todos.js $lista 2>&1 </dev/null); rc=$?
+                echo "$saida" | tail -5
+            fi
+            rm -f "$plano"
+            if [ $rc -eq 0 ]; then
+                git -C "$raiz" worktree remove --force "$tmp" >/dev/null 2>&1; rm -rf "$tmp"
+                trap - EXIT
+                continue
+            fi
+            if [ $rc -ne 3 ]; then
+                echo "$saida" | grep -F '✗' | head -20
+                echo "[pre-push] push RECUSADO: testes da area falharam em ${lsha:0:7} (rc=$rc)."
+                echo "           Corrija e commite de novo. O Mini PC so recebe o que passou."
+                exit 1
+            fi
+            echo "[pre-push] suíte INTEIRA (a conferência pediu: os trechos mudados não rodaram só na área)"
+        else
+            rm -f "$plano"
+            if [ -n "$msg" ]; then echo "$msg"; else echo "[pre-push] suíte INTEIRA (a escolha dos testes não respondeu)"; fi
+        fi
+    fi
     echo "[pre-push] testando ${lsha:0:7} (node testes/rodar-todos.js, teto 15 min)..."
     # </dev/null: teste nenhum pode comer a lista de refs que o while le no stdin
-    saida=$(cd "$tmp" && EKO_APROVADOS_GRAVAR="$lsha" timeout 900 node testes/rodar-todos.js 2>&1 </dev/null); rc=$?
-    echo "$saida" | tail -6
+    saida=$(cd "$tmp" && EKO_APROVADOS_GRAVAR="$lsha" EKO_MAPA_GRAVAR="$mapa_gravar" timeout 900 node testes/rodar-todos.js 2>&1 </dev/null); rc=$?
+    echo "$saida" | tail -7
     if [ $rc -ne 0 ]; then
         echo "$saida" | grep -F '✗' | head -20
         echo "[pre-push] push RECUSADO: testes falharam em ${lsha:0:7} (rc=$rc)."
