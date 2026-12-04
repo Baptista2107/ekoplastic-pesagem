@@ -1,6 +1,6 @@
 # Push da pesagem roda só os testes da área mexida (por função)
 
-**Data:** 04/12/2026 · **Pedido:** Gustavo · **Ramo:** `testes-por-funcao` (não está no main)
+**Data:** 04/12/2026 · **Pedido:** Gustavo · **Ramo:** `testes-por-funcao`, no main desde 04/12 17:32 (`eda1483`). O Mini PC não foi atualizado: a mudança é só de testes e vai junto no próximo envio normal
 
 ## O pedido
 
@@ -42,16 +42,22 @@ adaptado ao Node.
    - topo do módulo, função que nenhum teste executou, ou trecho que o V8 não
      viu: roda todo teste que carregou o arquivo;
    - arquivo aberto ou citado: roda quem abriu ou citou;
-   - teste mudado: roda ele mesmo;
+   - teste mudado: roda ele mesmo e quem abre ou cita o arquivo dele;
+   - quem lista ou copia a pasta do arquivo entra junto, mas isso sozinho
+     não conta como "usou" (ver a revisão, item 3);
    - documentação, imagem, `testes/navegador/*.py`, `android/`: se nenhum
      teste abre esses arquivos, não roda nada.
 3. **Volta a suíte inteira** quando:
    - não há mapa;
-   - o mapa tem mais de 7 dias;
+   - o mapa tem mais de 24 h, ou foi medido com outra versão do node;
    - o commit do mapa não está no histórico do push;
    - mudou infraestrutura: `testes/rodar-todos.js`, `testes/_*.js`,
      `tools/hooks/*`, `tools/mapa-testes.js`, `package*.json`,
-     `node_modules/`, `testes/dados/`, `.gitignore`;
+     `node_modules/`, `testes/dados/`, `.gitignore`. Desde o que o remoto já
+     tem, quem confere é o próprio hook em bash, antes de perguntar a marca
+     de "já aprovado" e a escolha ao código do commit; sem base para
+     comparar, também roda tudo;
+   - um .js mudou e não deu para ler os trechos do diff;
    - mudou arquivo que nenhum teste usou (pode ser novo);
    - código mudou e não sobrou nenhum teste que o use;
    - a área passa de 60% dos arquivos de teste.
@@ -68,7 +74,7 @@ adaptado ao Node.
    por função tem de cair, na versão nova, dentro de uma função que os testes
    escolhidos executaram. Se não cair (o trecho virou topo de módulo, ou a
    função deixou de ser chamada), o `rodar-todos` sai com 3 e o hook roda a
-   suíte inteira.
+   suíte inteira, numa pasta temporária nova do commit.
 
 ## Decisões e por quê
 
@@ -78,7 +84,7 @@ adaptado ao Node.
   ainda não sabe que G chama F. Contando desde o mapa, a mudança em G continua
   no diff e quem executa G roda. É o mesmo buraco que o bling fechou em 18/11.
   Custo: a área cresce até a próxima suíte inteira. O limite de 60% e o prazo
-  de 7 dias seguram o tamanho, porque mandam a suíte inteira, e a suíte
+  de 24 h seguram o tamanho, porque mandam a suíte inteira, e a suíte
   inteira refaz o mapa. O sha remoto (ou o merge-base com o origin/main, em
   ramo novo) só aparece na mensagem.
 - **SIGKILL.** 20 testes derrubam o servidor com `kill('SIGKILL')` para
@@ -162,6 +168,102 @@ que ninguém abriu passando sem teste, rodada parcial gravando a marca,
 conferência sempre aprovando. O `aprovados-por-arvore.js`, que copia o hook
 real para um repositório de mentira, continua 35/35 com o hook novo.
 
+## Medido depois do main (04/12/2026, 17h30)
+
+- Push do main (`0ca794f..eda1483`): suíte inteira, porque a infraestrutura
+  mudou. 59 de 59 verdes, mapa refeito no `eda1483`, cerca de 6 min e meio de
+  push. O mapa tem 155 KB, node v22.23.4, nenhum teste com medição
+  incompleta; a soma dos tempos medidos dá 351 s.
+- Simulação com esse mapa (`node tools/mapa-testes.js simular --mapa
+  <eda1483>.json --topo <c> --desde <c>~1`), cada um dos 10 últimos commits do
+  main antes da mudança como se fosse o push logo depois de um mapa:
+
+| commit | o que mudou | escolha |
+|---|---|---|
+| 8c45e5a | nota fiscal no recebimento | suíte INTEIRA (51 de 58) |
+| 6124cab | tela da nota lê a DANFE | suíte INTEIRA (51 de 58) |
+| 0c7a46e | revisão do ad181c6 | suíte INTEIRA (44 de 58) |
+| 3570673 | `garantirSessao` (pin-por-frame) | ÁREA 5 de 58, ~41 s |
+| 3292640 | revisão do f594511 | ÁREA 5 de 58, ~41 s |
+| 6c71f85 | troca de pessoa, sessão vazia | ÁREA 5 de 58, ~41 s |
+| 747a840 | impressão em voo | ÁREA 5 de 58, ~41 s |
+| 3c0e58d | só documentação | ÁREA 0 de 58, 0 s |
+| ef1b753 | função nova em `lib/bobinas.js` | suíte INTEIRA (45 de 58) |
+| 0ca794f | botão do fim de turno da AD | ÁREA 20 de 58, ~100 s |
+
+  Dos 10 pushes, 6 deixam a suíte inteira (~6 min pela soma do
+  mapa) e rodam de 0 a 100 s. Os 4 que continuam na suíte inteira passam de
+  60% dos testes; são os que mexem no topo de `lib/bobinas.js` ou nas rotas
+  que quase todo teste carrega (ver as duas opções em "risco que fica").
+  Os tempos são os do mapa, que foi medido com o medidor ligado.
+
+## Revisão (04/12/2026, fim da tarde)
+
+Quatro revisores leram o ramo: dois no c73fbf9 e um em cada commit de conserto.
+Cada achado foi conferido no código antes de mexer. Os consertos têm teste que
+ficou vermelho sem eles; o `testes-por-funcao.js` foi de 58 para 76
+verificações e o `aprovados-por-arvore.js` segue 35/35.
+
+Consertado no d0f9d49:
+
+1. **Suíte inteira pedida pela conferência rodava na pasta já usada.** A
+   rodada da área deixa `cert/` e `backups/` (ignorados) na pasta temporária.
+   Com eles, a suíte inteira verde não gravava o mapa nem a marca, e cada push
+   seguinte repetia área mais suíte inteira. Reproduzido rodando um teste numa
+   pasta nova. Agora o hook recria a pasta do commit antes.
+2. **O mapa não conferia a versão do node.** A marca de aprovado confere. Agora
+   mapa de outro node manda a suíte inteira.
+3. **Arquivo novo numa pasta que algum teste só lista ou copia passava como
+   usado** e rodava só esse teste. No mapa real, `lib/` e `rotas/` são listadas
+   só pelo `commit-atual.js`. O carregador do node resolve módulo e lê
+   `package.json` sem passar pelo `fs` que o medidor vigia, então um
+   `rotas/package.json` com `"type": "module"`, ou um `lib/x` sem extensão
+   (que passa na frente do `lib/x.js` no `require`), quebraria o servidor nos
+   48 testes que o sobem e o push passaria. Agora listar ou copiar só
+   acrescenta testes; arquivo novo sem uso direto vai para a suíte inteira.
+4. **Cobertura gravada pela metade contava como completa.** Se o teste sai sem
+   esperar o servidor, o arquivo do servidor pode estar sendo escrito na hora
+   da leitura. Agora o pid com JSON ilegível vira "incompleto" e o teste roda
+   sempre (no eda1483, também quando o mesmo pid tem outro arquivo bom).
+5. **`git diff` sem `--no-color`.** Com `color.ui=always`, nenhum trecho era
+   lido e o `server.js` mudado rodaria só o teste que o abre como texto. O
+   repositório de mentira do teste agora usa `color.ui=always`.
+6. **Prazo do mapa de 7 dias para 24 h**, o mesmo da marca: teste que depende
+   de data ou hora volta a rodar ao menos uma vez por dia.
+7. **O código que escolhe vem do commit que sobe.** Se o push mexe na
+   infraestrutura dos testes desde o que o remoto já tem, o próprio bash
+   manda a suíte inteira. No eda1483 a marca de "já aprovado" também passou a
+   ficar atrás dessa trava: antes, um `_aprovados.js` com a chave errada podia
+   subir sem teste nenhum (furo que existia desde 16/11). Custo: o push que
+   leva mudança de infraestrutura ao main roda a suíte inteira mesmo com a
+   árvore já aprovada no ramo.
+8. Menores: teste mudado roda também quem cita o arquivo dele; ouvinte do
+   SIGUSR2 antes do `vivo-<pid>`; mensagem de recusa diz quando foi o teto
+   (rc 124) ou teste inexistente (rc 2); o cabeçalho do hook diz que área mais
+   suíte inteira pode chegar a 30 min.
+
+Ficou como estava, sem bloquear:
+
+- `--desde` e `--base` continuam no módulo: servem ao `simular` e à mensagem.
+- Pastas `eko_mapa_*` em /tmp ficam para trás quando o processo morre no teto.
+- O medidor sobrescreve o `NODE_OPTIONS` que um teste passar ao filho. Hoje
+  nenhum teste passa.
+- O medidor fica sempre ligado no portão: o SIGUSR2 dá alguns ms ao servidor
+  antes do SIGKILL. Medido igual uma vez (59 arquivos, mesmo resultado).
+- Argumento de programa não-node que aponta para dentro do repositório não é
+  anotado como "abriu". A rede continua sendo a citação no texto do teste.
+- Revisor do eda1483, sem bloqueante, só custo ou mensagem:
+  - push de duas refs com o mesmo commit e infraestrutura mudada (por
+    exemplo `git push origin HEAD:main HEAD`) roda a suíte inteira duas
+    vezes. Conserto barato: o bash lembrar os commits que já passaram nesta
+    mesma execução do hook;
+  - commit sem `tools/mapa-testes.js` e com infraestrutura mudada roda a suíte
+    inteira sem dizer o motivo;
+  - pid com cobertura ilegível e sem `vivo-` (processo que não carregou o
+    medidor) passa calado, como antes;
+  - o push que leva infraestrutura ao main poderia perguntar a marca ao
+    `_aprovados.js` da base, que já é confiável, em vez de não perguntar.
+
 ## O que não foi medido / risco que fica
 
 - **Função nova ou export no topo do módulo manda todo mundo que carrega o
@@ -180,11 +282,14 @@ real para um repositório de mentira, continua 35/35 com o hook novo.
      valem para a função inteira.
 - **A área acumula desde o mapa.** Pushes seguidos sem suíte inteira somam as
   mudanças (na tabela, o 3c0e58d em sequência roda os 5 dos commits
-  anteriores). Quem segura são os 60% e os 7 dias.
+  anteriores). Quem segura são os 60% e as 24 h.
 - **Ligação que só aparece em outro processo e por outro caminho:** teste que
   depende de um arquivo gerado por outro teste, ou de cache em disco fora da
-  pasta temporária. Não vi caso hoje: cada arquivo de teste tem banco e logs
-  próprios.
+  pasta temporária. Cada arquivo de teste tem banco e logs próprios, mas
+  `cert/` e `backups/` ficam na raiz e são divididos: o mapa depende da
+  ordem dos testes. Caso visto pelo revisor: o filtro de `lib/materiais.js`
+  perto da linha 445 só aparece como executado pelo `piso-testes.js`, o
+  primeiro da fila. Hoje não faz mal, porque os outros só usam `existsSync`.
 - **Programa que não é node lendo arquivo do repositório** (git, bash,
   powershell, python): o medidor anota o programa (campo `programas` do mapa)
   mas não o que ele leu. A rede é a citação do arquivo no texto do teste. Hoje
@@ -193,6 +298,11 @@ real para um repositório de mentira, continua 35/35 com o hook novo.
   O Chrome só aparece nos testes em Python, que estão fora do `rodar-todos`.
   O único "copiou a pasta" é o `commit-atual.js` (copia `lib/`): qualquer
   mudança em `lib/` o escolhe.
+- **Arquivo novo vai para a suíte inteira**, a não ser documentação e imagem,
+  mesmo um `lib/x.js` que chega junto com quem o requer. Pelo revisor, uns 10
+  dos últimos 50 commits do main criaram arquivo em `lib/`, `rotas/` ou
+  `public/`. Melhoria possível: a conferência provar que o .js novo foi
+  carregado e executado pelos testes da área.
 - **O 1º push com o hook novo roda a suíte inteira** (ainda não há mapa) e,
   verde, grava o primeiro mapa.
 - A conferência só olha trechos escolhidos por função. Trecho que foi para o
