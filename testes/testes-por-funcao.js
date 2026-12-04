@@ -10,7 +10,7 @@
 //   - infraestrutura → suíte inteira; teste mudado → ele mesmo;
 //   - só documentação → nada; escolha > 60% → suíte inteira;
 //   - o único teste que usava foi apagado → suíte inteira (nunca vazio);
-//   - mapa ausente, com mais de 7 dias, ou de commit fora do histórico → suíte inteira;
+//   - mapa ausente, com mais de 24 h, de outro node, ou de commit fora do histórico → suíte inteira;
 //   - conferência: trecho que virou topo de módulo / função não executada → reprova.
 //  Parte 2 — DE PONTA A PONTA num repositório de mentira, com o hook, o
 //  rodar-todos, o medidor e o mapa REAIS (cobertura do V8 de verdade,
@@ -21,7 +21,11 @@
 //   - html → só quem abriu; topo do módulo → os 3 que carregam;
 //   - rodada da área NÃO grava a marca de aprovado;
 //   - infraestrutura → suíte inteira, e a suíte inteira verde refaz o mapa;
-//   - teste da área vermelho → push recusado.
+//   - teste da área vermelho → push recusado;
+//   - a conferência pede a suíte inteira depois de a área sujar a pasta →
+//     a suíte roda numa pasta nova e verde refaz o mapa e a marca;
+//   - commit que mexe no tools/mapa-testes.js → o hook (bash) manda a suíte
+//     inteira sem perguntar ao código novo.
 //  Só na VPS (Linux): o pre-push é bash.
 // ════════════════════════════════════════════════════════════════════
 const { spawnSync, execFileSync } = require('node:child_process');
@@ -72,7 +76,7 @@ function mapaBase() {
     arquivos: { 'lib/a.js': { blob: null, topo: 0, funcs,
       exec: [[0, 1, 2, 3], [0, 1], [2], [2], []], carregado: [0, 1, 2, 3] } },
     abertos: { 'public/p.html': [4], 'docs/lido.md': [5] },
-    mencionados: { 'ATUALIZAR.bat': [6] }, listados: {}, copiados: {},
+    mencionados: { 'ATUALIZAR.bat': [6], 'testes/t9.js': [7] }, listados: {}, copiados: {},
   };
 }
 const todos = lista.slice();
@@ -112,7 +116,7 @@ for (const infra of ['testes/rodar-todos.js', 'testes/_aprovados.js', 'testes/_m
                      'node_modules/serialport/package.json'])
   ok(/infraestrutura/.test(esc([{ p: infra, status: 'M', pedacos: [] }]).tudo || ''), `infraestrutura (${infra}) → suíte inteira`);
 r = esc([{ p: 'testes/t9.js', status: 'M', pedacos: [] }]);
-ok(!r.tudo && igual(r.testes, ['t9.js']), 'teste mudado → ele mesmo', r);
+ok(!r.tudo && igual(r.testes, ['t8.js', 't9.js']), 'teste mudado → ele mesmo E quem cita/abre o arquivo dele (t8)', r);
 r = esc([{ p: 'docs/decisoes/x.md', status: 'A', pedacos: [] }, { p: 'docs/pop/img/a.png', status: 'M', pedacos: [] },
          { p: 'testes/navegador/tela.py', status: 'M', pedacos: [] }]);
 ok(!r.tudo && r.testes.length === 0, 'só documentação, imagem e teste de navegador em Python → nada', r);
@@ -130,6 +134,36 @@ ok(!!r.tudo, 'e se nenhum que carregava existe mais → suíte inteira, nunca es
 const comIncompleto = mapaBase(); comIncompleto.testes['t10.js'].incompleto = ['123 node x'];
 r = esc(mudJs([3, 1]), comIncompleto);
 ok(!r.tudo && igual(r.testes, ['t1.js', 't10.js', 't2.js']), 'teste com medição incompleta entra sempre junto', r);
+// pasta LISTADA ou COPIADA por um teste não conta como "usou o arquivo":
+// o carregador do node resolve módulo e lê package.json sem passar pelo fs
+// público — um rotas/package.json {"type":"module"} ou um lib/x sem extensão
+// (que passa na frente do lib/x.js no require) quebra o servidor inteiro
+// (revisor de 04/12)
+const listada = () => { const m = mapaBase(); m.listados = { lib: [8], rotas: [8], docs: [8] }; m.copiados = { lib: [9] }; return m; };
+r = esc([{ p: 'rotas/package.json', status: 'A', pedacos: [] }], listada());
+ok(!!r.tudo && /nenhum teste/.test(r.tudo), 'arquivo NOVO numa pasta que um teste só lista (rotas/package.json) → suíte inteira', r);
+r = esc([{ p: 'lib/x', status: 'A', pedacos: [] }], listada());
+ok(!!r.tudo && /nenhum teste/.test(r.tudo), 'arquivo novo numa pasta que um teste lista e outro copia (lib/x) → suíte inteira', r);
+r = esc(mudJs([3, 1]), listada());
+ok(!r.tudo && igual(r.testes, ['t1.js', 't10.js', 't2.js']), 'mas quem copia a pasta continua entrando junto (lib/a.js mudado → t1, t2 e t10)', r);
+r = esc([{ p: 'docs/novo.md', status: 'A', pedacos: [] }], listada());
+ok(!r.tudo && igual(r.testes, ['t9.js']), 'documento novo numa pasta listada → quem lista, sem suíte inteira', r);
+r = esc([{ p: 'lib/a.js', status: 'M', pedacos: [] }]);
+ok(!!r.tudo, '.js mudado sem nenhum pedaço lido do diff (cor do git, só permissão) → suíte inteira', r);
+r = esc([{ p: 'lib/a.js', status: 'D', pedacos: [] }]);
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']), '.js apagado → todos que o carregavam', r);
+
+console.log('\n[1b] medição: cobertura que não deu para ler');
+{
+  const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'eko_dig_'));
+  const cov = path.join(pasta, 'cov'), reg = path.join(pasta, 'reg');
+  fs.mkdirSync(cov); fs.mkdirSync(reg);
+  fs.writeFileSync(path.join(reg, 'vivo-4242'), 'server.js');
+  fs.writeFileSync(path.join(cov, 'coverage-4242-1-0.json'), '{"result":[{"url":"file:///x/lib/a.js","functions":[');   // pela metade
+  const d = M.digerir({ pasta, cov, reg, raiz: ROOT, teste: 'nao-existe.js' }, 1, new Map());
+  ok(d.incompleto.length === 1 && /^4242 /.test(d.incompleto[0]),
+     'processo cuja cobertura estava sendo gravada (JSON pela metade) → teste "incompleto" (roda sempre)', d.incompleto);
+}
 
 console.log('\n[2] conferência depois da área');
 const dig = (exec) => [{ arquivos: { 'lib/a.js': funcs.map(([a, b], i) => [a, b, exec.includes(i) ? 1 : 0]) } }];
@@ -185,11 +219,14 @@ try {
     "module.exports = { f, g };", ""].join('\n'));
   escrever('public/p.html', '<p>v1</p>\n');
   escrever('package-lock.json', '{"lockfileVersion":3}\n');
-  escrever('.gitignore', '');
+  escrever('.gitignore', 'sujeira/\n');
   const marca = n => `require('fs').appendFileSync(process.env.EKO_FALSO_LOG, '${n}\\n');\n`;
   // t1 e t2 executam f; t3 executa g só num FILHO node morto com SIGKILL;
-  // t4 só abre o html; t5 não usa nada do sistema
-  escrever('testes/t1.js', marca('t1') + "const a=require('../lib/a');process.exit(a.f(1)===2?0:1);\n");
+  // t4 só abre o html; t5 só lê o tools/mapa-testes.js como texto.
+  // t1 deixa um arquivo IGNORADO na pasta (como o server.js deixa cert/ e backups/)
+  escrever('testes/t1.js', marca('t1') + "const fs=require('fs');fs.mkdirSync(__dirname+'/../sujeira',{recursive:true});" +
+                           "fs.writeFileSync(__dirname+'/../sujeira/x','1');" +
+                           "const a=require('../lib/a');process.exit(a.f(1)===2?0:1);\n");
   escrever('testes/t2.js', marca('t2') + "const a=require('../lib/a');process.exit(a.f(2)===3?0:1);\n");
   escrever('testes/t3.js', marca('t3') + [
     "const {spawn}=require('child_process');const path=require('path');",
@@ -197,16 +234,18 @@ try {
     "c.stdout.on('data',d=>{if(/pronto/.test(d)){c.kill('SIGKILL');c.on('exit',()=>process.exit(0));}});",
     "setTimeout(()=>process.exit(1),20000);", ""].join('\n'));
   escrever('testes/t4.js', marca('t4') + "const h=require('fs').readFileSync(__dirname+'/../public/p.html','utf8');process.exit(/<p>/.test(h)?0:1);\n");
-  escrever('testes/t5.js', marca('t5') + "process.exit(1+1===2?0:1);\n");
+  escrever('testes/t5.js', marca('t5') + "process.exit(require('fs').readFileSync(__dirname+'/../tools/mapa-testes.js','utf8').length>0?0:1);\n");
   sh('git', ['init', '-q', '--bare', orig], base);
   g('init', '-q', '-b', 'main');
   g('config', 'user.name', 'teste'); g('config', 'user.email', 'teste@teste');
   g('config', 'core.hooksPath', 'tools/hooks');
+  g('config', 'color.ui', 'always');            // o diff lido pela escolha não pode vir com cor
   g('remote', 'add', 'origin', orig);
   commit('c1');
 
   let x = push();
-  ok(x.rc === 0 && /suíte INTEIRA \(sem mapa/.test(x.out) && /testando/.test(x.out), '1º push sem mapa: suíte inteira, e diz por quê', x.out);
+  ok(x.rc === 0 && /suíte INTEIRA \(sem base para comparar\)/.test(x.out) && /testando/.test(x.out),
+     '1º push (ramo novo sem origin/main: não dá para ver se a infraestrutura mudou): suíte inteira, e diz por quê', x.out);
   ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… rodou os 5');
   ok(mapas().length === 1 && /mapa dos testes refeito/.test(x.out), '… e gravou o mapa dentro do .git (fora da árvore)', x.out);
   const mapa1 = JSON.parse(fs.readFileSync(path.join(repo, '.git/eko-mapa-testes', mapas()[0]), 'utf8'));
@@ -261,10 +300,36 @@ try {
   escrever('lib/a.js', ler('lib/a.js').replace('return n + BASE + 1;', 'return n + BASE;'));
   commit('f consertada'); push(); rodaram();
 
+  // a conferência manda a suíte inteira (rc 3) DEPOIS de a área ter rodado
+  // e sujado a pasta temporária com arquivo ignorado: a suíte inteira tem de
+  // rodar numa pasta NOVA do commit, e verde regrava o mapa e a marca
+  mapaNovo();
+  escrever('lib/a.js', ler('lib/a.js').replace('  return n + BASE;', '  const nunca = () => {\n    return 0;\n  };\n  return n + BASE;'));
+  commit('f com função que ninguém chama'); const marcasRc3 = nMarcas(); const mapasRc3 = mapas();
+  x = push();
+  const headRc3 = g('rev-parse', 'HEAD').out.trim();
+  ok(x.rc === 0 && /ÁREA: 2 de 5/.test(x.out) && /a conferência pediu/.test(x.out),
+     'trecho novo dentro de função que a área não executou → a conferência pede a suíte inteira', x.out);
+  ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… e a suíte inteira rodou');
+  ok(/mapa dos testes refeito/.test(x.out) && mapas().includes(`${headRc3}.json`) && !mapasRc3.includes(`${headRc3}.json`),
+     '… numa pasta nova do commit: verde, REFAZ o mapa (a área tinha deixado arquivo ignorado na pasta)', x.out);
+  ok(nMarcas() === marcasRc3 + 1, '… e grava a marca de "já aprovado"', x.out);
+
+  // o código que escolhe vem do commit que sobe: se esse commit mexe na
+  // infraestrutura, quem decide é o hook (bash), não o código novo
+  escrever('tools/mapa-testes.js', ler('tools/mapa-testes.js').replace('if (ehInfra(p)) return TUDO(', 'if (ehInfra(p) && false) return TUDO('));
+  commit('mapa-testes.js que não reconhece infraestrutura');
+  x = push();
+  ok(x.rc === 0 && /suíte INTEIRA \(mudou a infraestrutura dos testes desde [0-9a-f]{7}: tools\/mapa-testes\.js\)/.test(x.out),
+     'commit que estraga a regra de infraestrutura do mapa-testes.js → o hook manda a suíte inteira assim mesmo', x.out);
+  ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… rodou os 5');
+  escrever('tools/mapa-testes.js', ler('tools/mapa-testes.js').replace('if (ehInfra(p) && false) return TUDO(', 'if (ehInfra(p)) return TUDO('));
+  commit('mapa-testes.js de volta'); push(); rodaram();
+
   escrever('testes/rodar-todos.js', ler('testes/rodar-todos.js') + '\n// mexido\n'); commit('infra');
   const antes = mapas();
   x = push();
-  ok(x.rc === 0 && /suíte INTEIRA \(mudou a infraestrutura dos testes: testes\/rodar-todos\.js\)/.test(x.out),
+  ok(x.rc === 0 && /suíte INTEIRA \(mudou a infraestrutura dos testes desde [0-9a-f]{7}: testes\/rodar-todos\.js\)/.test(x.out),
      'infraestrutura → suíte inteira, e diz por quê', x.out);
   ok(igual(rodaram(), ['t1', 't2', 't3', 't4', 't5']), '… rodou os 5');
   const head = g('rev-parse', 'HEAD').out.trim();
@@ -277,9 +342,16 @@ try {
   ok(!am.mapa && /sem mapa/.test(am.motivo), 'sem mapa → suíte inteira (sem mapa)', am);
   const velho = path.join(base, 'velho'); fs.mkdirSync(velho);
   const mv = JSON.parse(fs.readFileSync(path.join(dirMapas, `${head}.json`), 'utf8'));
-  fs.writeFileSync(path.join(velho, `${head}.json`), JSON.stringify({ ...mv, medido_em: new Date(Date.now() - 8 * 86400000).toISOString() }));
+  fs.writeFileSync(path.join(velho, `${head}.json`), JSON.stringify({ ...mv, medido_em: new Date(Date.now() - 25 * 3600000).toISOString() }));
   am = M.acharMapa(repo, velho, head);
-  ok(!am.mapa && /mais de 7 dias/.test(am.motivo), 'mapa com 8 dias → suíte inteira', am);
+  ok(!am.mapa && /mais de 24 h/.test(am.motivo), 'mapa com 25 h → suíte inteira (teste de data/hora roda ao menos 1x por dia, como a marca)', am);
+  fs.writeFileSync(path.join(velho, `${head}.json`), JSON.stringify({ ...mv, medido_em: new Date(Date.now() - 23 * 3600000).toISOString() }));
+  am = M.acharMapa(repo, velho, head);
+  ok(am.mapa && am.mapa.commit === head, 'mapa com 23 h ainda vale', am.motivo);
+  const outroNode = path.join(base, 'outro-node'); fs.mkdirSync(outroNode);
+  fs.writeFileSync(path.join(outroNode, `${head}.json`), JSON.stringify({ ...mv, node: 'v0.0.1' }));
+  am = M.acharMapa(repo, outroNode, head);
+  ok(!am.mapa && /outro node/.test(am.motivo), 'mapa medido com outra versão do node → suíte inteira', am);
   g('checkout', '-q', '--orphan', 'solto'); commit('commit solto');
   const solto = g('rev-parse', 'HEAD').out.trim();
   g('checkout', '-q', 'main');

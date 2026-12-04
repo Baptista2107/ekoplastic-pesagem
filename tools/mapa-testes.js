@@ -19,8 +19,10 @@
 //    - topo do módulo, função que ninguém executou ou que o V8 não viu →
 //      todos os testes que carregaram o arquivo;
 //    - arquivo aberto/citado (html, json, .bat) → quem abriu/citou;
-//    - teste mudado → ele mesmo; teste apagado → nada;
-//    - SUÍTE INTEIRA: sem mapa, mapa com mais de 7 dias, mapa de commit fora
+//    - teste mudado → ele mesmo e quem abre/cita o arquivo dele; teste
+//      apagado → só quem abre/cita;
+//    - SUÍTE INTEIRA: sem mapa, mapa com mais de 24 h ou medido com outro
+//      node, mapa de commit fora
 //      do histórico, infraestrutura dos testes, arquivo que nenhum teste usou
 //      (pode ser novo), escolha vazia para código, escolha > 60% dos testes;
 //    - nada: documentação/imagens/testes de navegador em Python que nenhum
@@ -44,7 +46,10 @@ const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 
 const VERSAO = 1;
-const PRAZO_DIAS = 7;
+// 24 h, o mesmo da marca de "já aprovado" (testes/_aprovados.js): teste que
+// depende de data/hora roda pelo menos uma vez por dia (era 7 dias no c73fbf9;
+// revisor de 04/12)
+const PRAZO_HORAS = 24;
 const LIMITE_FRACAO = 0.6;
 const MANTER_MAPAS = 5;
 
@@ -162,9 +167,11 @@ function digerir(med, segundos, arquivosVersionados) {
   for (const f of fs.readdirSync(cov)) {
     const m = f.match(/^coverage-(\d+)-/);
     if (!m) continue;
-    pidsComCobertura.add(m[1]);
     let j;
+    // JSON que não deu para ler (o processo ainda gravava): o pid fica SEM
+    // cobertura → o teste vira "incompleto" e roda sempre (revisor de 04/12)
     try { j = JSON.parse(fs.readFileSync(path.join(cov, f), 'utf8')); } catch (e) { continue; }
+    pidsComCobertura.add(m[1]);
     for (const s of j.result || []) {
       if (!s.url || !s.url.startsWith('file://')) continue;
       let r;
@@ -309,15 +316,25 @@ function escolherNucleo({ mapa, mudancas, textoVelho, testesTopo }) {
     if (ehTeste(p)) {
       const t = p.slice('testes/'.length);
       if (existe.has(t)) { escolhidos.add(t); motivos.push(t); }
+      // outro teste que abre ou cita este arquivo (lê o texto dele) também
+      add([...(mapa.abertos[p] || []), ...(mapa.mencionados[p] || []), ...copiadoPor(p)], null);
       continue;
     }
-    // usos do arquivo inteiro: abriu, citou, copiou a pasta; arquivo novo ou
-    // apagado também pega quem lista a pasta
-    let usos = [...(mapa.abertos[p] || []), ...(mapa.mencionados[p] || []), ...copiadoPor(p)];
-    if (m.status !== 'M') usos.push(...(mapa.listados[path.posix.dirname(p)] || []));
+    // usos do arquivo inteiro: abriu ou citou. Quem copiou a pasta (e, para
+    // arquivo novo ou apagado, quem a listou) entra JUNTO, mas não conta como
+    // "usou": o carregador do node resolve módulo e lê package.json sem passar
+    // pelo fs público, então um arquivo novo que só caiu numa pasta listada
+    // (rotas/package.json, lib/x sem extensão) segue para a suíte inteira
+    // (revisor de 04/12)
+    const usos = [...(mapa.abertos[p] || []), ...(mapa.mencionados[p] || [])];
+    const junto = copiadoPor(p);
+    if (m.status !== 'M') junto.push(...(mapa.listados[path.posix.dirname(p)] || []));
+    add(junto, null);
     const arq = mapa.arquivos[p];
     let nUsos = add(usos, null);
     if (arq) {
+      if (m.status === 'M' && p.endsWith('.js') && !m.pedacos.length)
+        return TUDO(`${p}: mudou mas não li os trechos do diff`);
       if (m.status !== 'M' || !p.endsWith('.js')) {
         nUsos += add(arq.carregado, `${p} (arquivo inteiro)`);
       } else {
@@ -365,7 +382,7 @@ function linhaDe(texto, pos) { let n = 1; for (let i = 0; i < pos; i++) if (text
 
 // Lê as mudanças de `de` até `ate` pelo git.
 function lerMudancas(raiz, de, ate) {
-  const out = git(raiz, ['diff', '--no-renames', '--no-ext-diff', '--name-status', '-z', de, ate]).split('\0');
+  const out = git(raiz, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '--name-status', '-z', de, ate]).split('\0');
   const r = [];
   for (let i = 0; i + 1 < out.length; i += 2) {
     if (!out[i]) break;
@@ -373,7 +390,7 @@ function lerMudancas(raiz, de, ate) {
   }
   for (const m of r) {
     if (m.status !== 'M' || !m.p.endsWith('.js')) continue;
-    const d = git(raiz, ['diff', '--no-renames', '--no-ext-diff', '-U0', de, ate, '--', m.p]);
+    const d = git(raiz, ['diff', '--no-color', '--no-renames', '--no-ext-diff', '-U0', de, ate, '--', m.p]);
     for (const l of d.split('\n')) {
       const h = l.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
       if (h) m.pedacos.push({ velho: [+h[1], h[2] === undefined ? 1 : +h[2]],
@@ -400,8 +417,11 @@ function acharMapa(raiz, pasta, topo, agora = Date.now()) {
   lidos.sort((a, b) => Date.parse(b.medido_em) - Date.parse(a.medido_em));
   let motivo = 'sem mapa dos testes ainda';
   for (const m of lidos) {
-    const dias = (agora - Date.parse(m.medido_em)) / 86400000;
-    if (!(dias <= PRAZO_DIAS)) { motivo = `mapa dos testes com mais de ${PRAZO_DIAS} dias`; continue; }
+    const horas = (agora - Date.parse(m.medido_em)) / 3600000;
+    if (!(horas <= PRAZO_HORAS)) { motivo = `mapa dos testes com mais de ${PRAZO_HORAS} h`; continue; }
+    // node diferente: o node:sqlite e o fetch mudam com ele (a marca de
+    // aprovado também confere) — o mapa não diz nada sobre o node novo
+    if (m.node !== process.version) { motivo = `mapa dos testes medido com outro node (${m.node}, agora ${process.version})`; continue; }
     if (!gitOk(raiz, ['merge-base', '--is-ancestor', m.commit, topo])) {
       motivo = 'mapa dos testes de um commit fora do histórico deste push'; continue;
     }
@@ -442,7 +462,7 @@ function escolher(raiz, { topo, mapa, desde }) {
         let ini = Infinity, fim = -Infinity;
         for (let L = s; L < s + q; L++) {
           const [a, b] = traduz(L);
-          ini = Math.min(ini, b === 0 ? a : a); fim = Math.max(fim, b === 0 ? a : a + b - 1);
+          ini = Math.min(ini, a); fim = Math.max(fim, b === 0 ? a : a + b - 1);
         }
         return { velho: [ini, Math.max(fim - ini + 1, 0)], novo: pd.novo };
       });
@@ -492,7 +512,7 @@ function conferir(raiz, plano, digests) {
 
 module.exports = { prepararMedicao, digerir, montarMapa, gravarMapa, versionados, escolherNucleo,
                    escolher, acharMapa, conferir, trechos, maisInterna, ehInfra, ehTeste, foraDaSuite,
-                   PRAZO_DIAS, LIMITE_FRACAO };
+                   PRAZO_HORAS, LIMITE_FRACAO };
 
 // ── linha de comando ──
 function opcoes(argv) {

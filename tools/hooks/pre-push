@@ -28,6 +28,13 @@
 # REFAZ o mapa. Depois da area, a conferencia (rodar-todos sai com 3) manda a
 # suite inteira se os trechos mudados nao rodaram nos testes escolhidos.
 # Commit sem tools/mapa-testes.js: suite inteira, como antes.
+# Revisao de 04/12: o codigo que escolhe vem do commit que sobe, entao se o
+# push mexe na infraestrutura dos testes desde o que o remoto ja tem (ou do
+# merge-base com o origin/main), quem manda a suite inteira e este bash, sem
+# perguntar ao codigo novo. Se a conferencia pede a suite inteira (rc 3), ela
+# roda numa pasta temporaria NOVA do commit: a area deixa cert/ e backups/
+# (ignorados) na pasta, e com eles a marca e o mapa nao seriam gravados.
+# Teto: 15 min por rodada; area + suite inteira (rc 3) pode chegar a 30 min.
 # Decisao: docs/decisoes/2026-12-04-testes-por-funcao-pesagem.md
 set -u
 raiz=$(git rev-parse --show-toplevel)
@@ -61,8 +68,21 @@ while read -r _lref lsha _rref rsha; do
             base=$(git -C "$raiz" merge-base origin/main "$lsha" 2>/dev/null || true)
         fi
         plano=$(mktemp)
-        escolha=$(cd "$tmp" && timeout 120 node tools/mapa-testes.js escolher --topo "$lsha" \
-                  ${base:+--base "$base"} --mapas "$mapas" --plano "$plano" 2>/dev/null </dev/null)
+        infra=""
+        if [ -z "$base" ]; then
+            infra="sem base para comparar"
+        else
+            infra=$(git -C "$raiz" diff --no-color --no-renames --name-only "$base" "$lsha" 2>/dev/null | \
+                    grep -E '^(testes/rodar-todos\.js|testes/_[^/]*|tools/hooks/.*|tools/mapa-testes\.js|package(-lock)?\.json)$' | \
+                    head -3 | paste -sd, -) || true
+            [ -n "$infra" ] && infra="mudou a infraestrutura dos testes desde ${base:0:7}: $infra"
+        fi
+        if [ -n "$infra" ]; then
+            escolha=$(printf 'TUDO\n[pre-push] suíte INTEIRA (%s)\n\n' "$infra")
+        else
+            escolha=$(cd "$tmp" && timeout 120 node tools/mapa-testes.js escolher --topo "$lsha" \
+                      ${base:+--base "$base"} --mapas "$mapas" --plano "$plano" 2>/dev/null </dev/null)
+        fi
         modo=$(printf '%s\n' "$escolha" | sed -n 1p)
         msg=$(printf '%s\n' "$escolha" | sed -n 2p)
         lista=$(printf '%s\n' "$escolha" | sed -n 3p)
@@ -82,11 +102,19 @@ while read -r _lref lsha _rref rsha; do
             fi
             if [ $rc -ne 3 ]; then
                 echo "$saida" | grep -F '✗' | head -20
-                echo "[pre-push] push RECUSADO: testes da area falharam em ${lsha:0:7} (rc=$rc)."
+                case $rc in
+                    124) echo "[pre-push] push RECUSADO: os testes da area passaram do teto de 15 min em ${lsha:0:7}." ;;
+                    2)   echo "[pre-push] push RECUSADO: a escolha pediu teste que nao existe em ${lsha:0:7} (rc=2)." ;;
+                    *)   echo "[pre-push] push RECUSADO: testes da area falharam em ${lsha:0:7} (rc=$rc)." ;;
+                esac
                 echo "           Corrija e commite de novo. O Mini PC so recebe o que passou."
                 exit 1
             fi
             echo "[pre-push] suíte INTEIRA (a conferência pediu: os trechos mudados não rodaram só na área)"
+            # pasta NOVA do commit: a area deixou arquivo ignorado (cert/, backups/)
+            git -C "$raiz" worktree remove --force "$tmp" >/dev/null 2>&1; rm -rf "$tmp"
+            tmp=$(mktemp -d)
+            git -C "$raiz" worktree add --detach -q "$tmp" "$lsha" || exit 1
         else
             rm -f "$plano"
             if [ -n "$msg" ]; then echo "$msg"; else echo "[pre-push] suíte INTEIRA (a escolha dos testes não respondeu)"; fi

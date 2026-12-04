@@ -154,11 +154,13 @@ if (DIR && RAIZ && !global.__ekoMapaRegistro) {
   for (const n of ['exec', 'execSync']) trocar(n, a => (a[1] && typeof a[1] === 'object' ? 1 : -1));
 
   // ── este processo é medido: marca e atende o pedido de cobertura ──
-  try { o.writeFileSync(path.join(DIR, `vivo-${process.pid}`), process.argv.slice(1).join(' ')); } catch (e) {}
+  // o ouvinte ANTES do vivo-<pid>: quem vê o vivo- pode mandar SIGUSR2 já,
+  // e sem ouvinte o SIGUSR2 mata o processo (revisor de 04/12)
   process.on('SIGUSR2', () => {
     try { v8.takeCoverage(); } catch (e) {}
     try { o.writeFileSync(path.join(DIR, `ok-${process.pid}`), '1'); } catch (e) {}
   });
+  try { o.writeFileSync(path.join(DIR, `vivo-${process.pid}`), process.argv.slice(1).join(' ')); } catch (e) {}
 
   // ── SIGKILL num filho medido: antes, pedir a cobertura (até 3 s) ──
   const espera = new Int32Array(new SharedArrayBuffer(4));
