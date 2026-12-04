@@ -99,6 +99,13 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
       return jsonErr(res, 409, `A etiqueta ${et.id} foi EXCLUÍDA e não volta atrás. Se o material é bom, pese e imprima de novo.`,
         { etiqueta_id: et.id, status: et.status, trava: 'outras_cancelada' });
     }
+    // Bobina AD que já foi para a sacoleira (04/12/2026): o bipe no Mini PC a
+    // voltava para 'bipada' (estoque) com ela montada, e a sacoleira ficava
+    // "sem bobina" no coletor.
+    if (et.tipo === 'outras' && et.status === 'consumida') {
+      return jsonErr(res, 409, `A ${et.id} já foi para a sacoleira${et.destino ? ' ' + et.destino : ''}. Não bipe de novo.`,
+        { etiqueta_id: et.id, status: et.status, trava: 'outras_consumida' });
+    }
 
     // MP: etiqueta de sessão já fechada não volta a valer pelo bipe (a
     // cancelada voltava a 'bipada' sem entrar em pedido nenhum).

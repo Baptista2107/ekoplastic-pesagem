@@ -437,7 +437,10 @@ async function onLeu(codigo){
     // recebe a bobina. Nenhuma livre: avisa de todas com turno.
     const livres=comTurno.filter(p=>!(ABERTAS.find(a=>a.sacoleira===p)||{}).bobina);
     const atrasoBip=avisoTurnoAtrasado(livres.length?livres:comTurno);
-    const orig=['Extrusora '+esc(b.maquina||'—'), esc(b.operador||''), b.hora_impressao?diaHora(b.hora_impressao):''].filter(Boolean).join(' · ');
+    // Bobina alta densidade (04/12/2026): comprada, sem extrusora nem operador.
+    const orig=b.bobina_ad
+      ? ['Comprada'+(b.fornecedor?(' · '+esc(b.fornecedor)):''), b.hora_impressao?('pesada '+diaHora(b.hora_impressao)):''].filter(Boolean).join(' · ')
+      : ['Extrusora '+esc(b.maquina||'—'), esc(b.operador||''), b.hora_impressao?diaHora(b.hora_impressao):''].filter(Boolean).join(' · ');
     document.getElementById('area-bobina').innerHTML=
       '<div class="lida">'+
         '<div class="l-id">'+esc(b.id)+'</div>'+
@@ -606,8 +609,9 @@ function perguntarFardos(bob, sac, modo){
       '<label>'+(setup?'FORMATO QUE ESTAVA RODANDO':'FORMATO CORTADO')+' · '+esc(corNome.toUpperCase())+'</label>'+
       // 01/10/2026 (Gustavo): o sistema decide (máquina + bobina + comprimento
       // da sacoleira); "Outro" abre só os formatos que ESTA sacoleira corta.
+      // Bobina AD (04/12/2026): um formato só, sem "Outro".
       (fmt.sugerido?('<div class="fmt-dec" id="md-fmt-dec"><div class="fd-v" id="md-fmt-v"></div>'+
-        '<button class="chip" id="md-outro">Outro</button></div>'):'')+
+        (permitidos.length>1?'<button class="chip" id="md-outro">Outro</button>':'')+'</div>'):'')+
       '<div class="fmts'+(fmt.sugerido?' oculto':'')+'" id="md-fmts">'+chips+'</div>'+
       (fmt.sugerido?'':('<div class="m-dica">'+esc(fmt.motivo||'sem formato decidido')+' — toque no formato se souber; dá para registrar sem.</div>'))+
       '<label>'+(editarM?'FARDOS FECHADOS':setup?'FARDOS FECHADOS NESTE FORMATO':bob.desde_troca?'FARDOS FECHADOS DESDE A TROCA DE FORMATO':(turno||antes>0)?'FARDOS FECHADOS NESTE TURNO':'FARDOS FECHADOS')+'</label><input id="md-fardos" type="number" inputmode="numeric" min="0" max="999" step="1" autocomplete="off">'+
@@ -790,7 +794,10 @@ async function finalizar(sac){
   const atual=saida.formato||(bob.formato||{}).sugerido;
   const prox=await escolherFormato({ titulo:'Próxima bobina · '+sac, ok:'Confirmar e bipar a próxima',
     sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
-    label:'A PRÓXIMA BOBINA VAI CORTAR', opcoes:ent.permitidos||[], sel:atual,
+    // A próxima escolhe entre os formatos da MÁQUINA (a bobina AD que sai só
+    // tinha o dela, que não é formato da máquina).
+    label:'A PRÓXIMA BOBINA VAI CORTAR', opcoes:ent.formatos_maquina||ent.permitidos||[],
+    sel:(ent.formatos_maquina||ent.permitidos||[]).includes(atual)?atual:null,
     dica:'Vai trocar o formato? Toque no novo. Os fardos já foram informados acima.',
     resumo:f=>(f===atual?'Mesmo formato: <b>'+esc((f||'?').replace('x',' × '))+'</b>':'Troca de formato: '+esc((atual||'?').replace('x',' × '))+' → <b>'+(f?esc(f.replace('x',' × ')):'?')+'</b>') });
   if(prox===null) return;
@@ -887,7 +894,7 @@ async function carregarSacoleiras(){
       corte='<div class="s-corte duvida">'+esc(f.candidatos.map(x=>x.replace('x','×')).join(' ou '))+'<small>'+esc(f.motivo||'')+'</small></div>';
     else corte='<div class="s-corte sem">formato ?<small>'+esc(f.motivo||'sem leitura da sacoleira')+'</small></div>';
     return '<div class="sac ativa"><div class="s-top"><span class="dot"></span>SACOLEIRA '+a.sacoleira+'</div>'+
-      '<div class="s-mat">'+descCurta(b)+'</div>'+
+      '<div class="s-mat">'+descCurta(b)+(a.bobina_ad?' · <b>ALTA DENSIDADE</b>':'')+'</div>'+
       corte+
       '<div class="s-kg">'+fmtKg(b.peso)+'</div>'+
       '<div class="s-info">'+esc(b.id)+' · '+haQuanto(b.baixa_em)+(b.baixa_operador?('<b class="s-quem">'+esc(b.baixa_operador)+'</b>'):'')+'</div>'+
@@ -896,14 +903,15 @@ async function carregarSacoleiras(){
       // O operador já vem ao coletor dar os fardos; confirma antes de gravar.
       '<div class="s-bts">'+
       '<button class="btn btn-verde s-fim s-acabou" onclick="finalizar(\''+a.sacoleira+'\')">✓ Bobina finalizou</button>'+
-      '<button class="btn btn-cinza s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')"'+(f.aguardando_setup?' disabled':'')+'>Trocar formato</button>'+
+      // Bobina AD: formato fixo e sem refugo pelo coletor — sem os dois botões.
+      (a.bobina_ad?'':'<button class="btn btn-cinza s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')"'+(f.aguardando_setup?' disabled':'')+'>Trocar formato</button>')+
       // "Encerrar bobina" SAIU (05/10/2026, Gustavo): em 03/10 a E0001779 e a
       // E0001784 foram encerradas por engano no lugar do fim de turno, e a 1784
       // seguiu rodando no turno seguinte. A bobina acaba pela TROCA (bipar a
       // nova) ou no fim do turno. finalizar() fica no código, sem botão.
       // REFUGO (06/10/2026, Gustavo): a mesma saída, só para bobina que sai sem
       // acabar — vermelho, com confirmação, e fica aguardando repesagem.
-      '<button class="btn btn-vermelho s-fim" onclick="mandarRefugo(\''+a.sacoleira+'\')">♻ REFUGO</button>'+
+      (a.bobina_ad?'':'<button class="btn btn-vermelho s-fim" onclick="mandarRefugo(\''+a.sacoleira+'\')">♻ REFUGO</button>')+
       '</div></div>';
   }).join('');
 }
@@ -1364,7 +1372,10 @@ function corrigirParte(id, fardos, soltos, maq, fmt){
   return new Promise(resolve=>{
     const fundo=document.createElement('div');
     fundo.className='modal-fundo';
-    const fmts=((ABERTAS.find(a=>a.sacoleira===maq)||{}).permitidos)||[];
+    const ent=ABERTAS.find(a=>a.sacoleira===maq)||{};
+    // Parte de bobina AD (formato fora da máquina): só o formato dela.
+    let fmts=ent.formatos_maquina||ent.permitidos||[];
+    if(fmt && !fmts.includes(fmt)) fmts=[fmt];
     let fSel=fmt||null;
     fundo.innerHTML='<div class="modal"><h2>Corrigir · '+esc(id)+'</h2>'+
       '<div class="m-sub">Lançado: <b>'+fardos+' fardo'+(fardos===1?'':'s')+(soltos?(' +'+soltos+' pc'):'')+

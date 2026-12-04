@@ -7,7 +7,8 @@ const { dataLocalISO, hashSenha, logDesvio, logI, logW, rangeUTCdoDiaLocal } = r
 const { configGet, configSet, db, dbStmts, makeTransaction } = require('../lib/db');
 const { getToken, proxyChamada } = require('../lib/bling');
 const {
-  assumirFormatoEscolhido, baixaBobinaNoBling, bobinaAbertaNa, clpSacoleiras, corPaDaBobina,
+  assumirFormatoEscolhido, baixaBobinaNoBling, bobinaAbertaNa, clpSacoleiras, comoBobina, corPaDaBobina,
+  ehBobinaAD, ehBobinaCorte, formatoDaParte, SQL_BOBINA_CORTE,
   cortandoSemBobina, devolverProximaBobina, encerrarBobina,
   formatoDaBobina, herdaSoltos, imprimirEtiquetaRefugo, inventarioAberto, lerFardos,
   lerFormatoDaMaquina, lerMaquinasCorte, lerParte, lerSoltos, marcarProximaBobina, montagensDaBobina,
@@ -34,9 +35,10 @@ async function rotasBobinas(req, res, parsed, pathname) {
   // Consulta a bobina antes de dar baixa (o operador confere na tela).
   if ((m = pathname.match(/^\/bobinas\/([A-Z]\d+)$/)) && req.method === 'GET') {
     const bid = m[1];
-    const e = dbStmts.getEtiqueta.get(bid);
-    if (!e) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
-    if (e.tipo !== 'extrusao') return jsonErr(res, 400, `${bid} não é bobina de extrusão (é ${e.tipo})`);
+    const e0 = dbStmts.getEtiqueta.get(bid);
+    if (!e0) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
+    if (!ehBobinaCorte(e0)) return jsonErr(res, 400, `${bid} não é bobina (é ${e0.tipo})`);
+    const e = comoBobina(e0), ad = ehBobinaAD(e0);
     const mapaBobinas = JSON.parse(configGet('mapa_bobina_bling', '{}'));
     const chave = `${(e.cor||'').toUpperCase()}|${(e.tipo_bobina||'').toUpperCase()}|${e.largura}`;
     const prod = (e.sub_tipo === 'capa') ? (CAPAS_CATALOGO[e.sku] || {}) : (mapaBobinas[chave] || {});
@@ -48,8 +50,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
       produto_id: prod.id || null, chave,
       destino: e.destino || null, baixa_em: e.baixa_em || null,
       encerrada_em: e.encerrada_em || null, fardos: e.fardos, pacotes: e.pacotes,
-      refugo: refugoAbertoDe(e.id), tara_eixo: TARAS_EIXO[e.largura] || 0,
-    }, bling: baixaBobinaNoBling() });
+      refugo: ad ? null : refugoAbertoDe(e.id), tara_eixo: ad ? 0 : (TARAS_EIXO[e.largura] || 0),
+      bobina_ad: ad, fornecedor: ad ? e.fornecedor : undefined,
+    }, bling: ad ? false : baixaBobinaNoBling() });
   }
 
   // Dá baixa: cria o pedido de venda no Bling e marca a bobina como consumida.
@@ -59,16 +62,26 @@ async function rotasBobinas(req, res, parsed, pathname) {
     let body; try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
     const bid = String(body.id || '').trim().toUpperCase();
     if (!bid) return jsonErr(res, 400, 'id da bobina obrigatório');
-    const e = dbStmts.getEtiqueta.get(bid);
-    if (!e) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
-    if (e.tipo !== 'extrusao') return jsonErr(res, 400, `${bid} não é bobina de extrusão`);
-    if (e.status === 'cancelada') return jsonErr(res, 400, `Bobina ${bid} está cancelada`);
+    const e0 = dbStmts.getEtiqueta.get(bid);
+    if (!e0) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
+    if (!ehBobinaCorte(e0)) return jsonErr(res, 400, `${bid} não é bobina (é ${e0.tipo})`);
+    if (e0.status === 'cancelada') return jsonErr(res, 400, `Bobina ${bid} está cancelada`);
+    const ad = ehBobinaAD(e0), e = comoBobina(e0);
+    // Bobina AD (04/12/2026): só sai do estoque depois que a pesagem dela
+    // entrou no Bling. Numa sessão de Outras pesagens só conta a etiqueta
+    // 'bipada': consumida antes do envio, ela sumiria do pedido de compra.
+    if (ad && e0.status !== 'consumida') {
+      const s = e0.sessao_id ? dbStmts.getSessao.get(e0.sessao_id) : null;
+      if (s && (!s.fim || ['pendente', 'pendente_config', 'erro', 'parcial'].includes(s.bling_status)))
+        return jsonErr(res, 409, `A pesagem da ${bid} (sessão #${s.id}) ainda não foi finalizada e enviada ao Bling. `
+          + 'Finalize a pesagem no Mini PC antes de montar a bobina.', { pesagem_aberta: true, sessao: s.id });
+    }
     // Bobina de REFUGO (02/10/2026): já teve baixa, saiu da sacoleira e voltou
     // ao estoque pela pesagem de refugo — pode montar de novo (nova montagem).
-    const refugo = (e.status === 'consumida' && e.encerrada_em) ? refugoAbertoDe(bid) : null;
+    const refugo = (!ad && e.status === 'consumida' && e.encerrada_em) ? refugoAbertoDe(bid) : null;
     if (e.status === 'consumida' && !refugo) {
       return jsonErr(res, 409, `Bobina ${bid} JÁ teve baixa`, {
-        ja_baixada: true, quando: e.hora_bipagem || null, pedido: e.bling_pedido_id || null,
+        ja_baixada: true, quando: e.baixa_em || e.hora_bipagem || null, pedido: e.bling_pedido_id || null,
       });
     }
 
@@ -96,7 +109,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // Bobina de refugo reaproveitada nunca vai ao Bling: a 1ª baixa já levou
     // o peso inteiro dela (Gustavo, 02/10/2026: refugo "só no sistema").
     // Recuperada (21/10/2026) também não: nasceu sem produção no Bling.
-    const bling = (refugo || e.sub_tipo === 'recuperada') ? false : baixaBobinaNoBling();
+    // Bobina AD também não (04/12/2026): entrou pelo pedido de compra da
+    // IKATUPLAST, e o pedido de venda daqui é o da bobina da extrusão.
+    const bling = (refugo || e.sub_tipo === 'recuperada' || ad) ? false : baixaBobinaNoBling();
 
     // Turno: só existe para o Bling (é o cliente da venda). Sem Bling a tela
     // não pergunta, e a baixa vale igual sem ele.
@@ -255,12 +270,18 @@ async function rotasBobinas(req, res, parsed, pathname) {
           `UPDATE bobina_refugos SET reaproveitado_em=?, reaproveitado_destino=?, estado_antes=?, alterado_em=?
               WHERE id=? AND reaproveitado_em IS NULL`).run(agora, destino, estadoAntes, agora, refugo.id);
       } else {
+        // hora_bipagem fica a da pesagem na bobina AD: é a hora em que ela
+        // entrou na sessão de Outras pesagens (resumo e CSV da entrada).
+        // largura/tipo_bobina: a etiqueta O não tem; vão do catálogo, para a
+        // bobina aparecer igual às outras na tela, no histórico e na VPS.
         upd = db.prepare(
-          `UPDATE etiquetas SET status='consumida', hora_bipagem=?, bling_pedido_id=?,
-                    destino=?, baixa_em=?, baixa_turno=?, baixa_operador=?, alterado_em=?
+          `UPDATE etiquetas SET status='consumida', hora_bipagem=${ad ? 'hora_bipagem' : '?'}, bling_pedido_id=?,
+                    destino=?, baixa_em=?, baixa_turno=?, baixa_operador=?, alterado_em=?,
+                    largura=COALESCE(largura, ?), tipo_bobina=COALESCE(tipo_bobina, ?)
               WHERE id=? AND status NOT IN ('consumida','cancelada')`)
-          .run(agora, blingId && !String(blingId).startsWith('SIM-') ? Number(blingId) : null,
-               destino, agora, turnoCod || null, operador, agora, bid);
+          .run(...(ad ? [] : [agora]), blingId && !String(blingId).startsWith('SIM-') ? Number(blingId) : null,
+               destino, agora, turnoCod || null, operador, agora,
+               ad ? e.largura : null, ad ? e.tipo_bobina : null, bid);
       }
       if (!upd.changes) return false;
       if (pedeFardos) totalAnterior = encerrarBobina(aberta.id, parteAnterior, 'troca', agora, formatoAnterior,
@@ -321,7 +342,13 @@ async function rotasBobinas(req, res, parsed, pathname) {
         // a próxima contagem é "desde a troca".
         desde_troca: (db.prepare(`SELECT momento FROM bobina_parciais WHERE etiqueta_id = ? ORDER BY id DESC LIMIT 1`)
                         .get(a.id) || {}).momento === 'setup',
-      } : null, permitidos: PA_FORMATOS_POR_MAQUINA[p] || [],
+      } : null,
+        // permitidos = formatos da bobina montada (a AD só tem o dela);
+        // formatos_maquina = os da máquina, para a PRÓXIMA bobina e para
+        // corrigir partes de outras bobinas.
+        permitidos: (a && ehBobinaAD(a)) ? (fmt.permitidos || []) : (PA_FORMATOS_POR_MAQUINA[p] || []),
+        formatos_maquina: PA_FORMATOS_POR_MAQUINA[p] || [],
+        ...(a && ehBobinaAD(a) ? { bobina_ad: true } : {}),
         // ✓ Bobina finalizou com a próxima por bipar (20/10/2026): a tela
         // mostra o aviso grande; vermelho se a máquina voltou a cortar.
         ...(!a && px ? { aguardando_bipe: true, formato_proximo: px.formato || null,
@@ -400,9 +427,10 @@ async function rotasBobinas(req, res, parsed, pathname) {
                       pacotes_parciais: pacotesParciaisDe(b.id).pacotes, soltos_inicio: soltosNaMaquina(t.maquina) });
         continue;
       }
-      const parte = lerParte(t.maquina, dado.fardos, dado.soltos, lerFormatoDaMaquina(t.maquina, dado.formato));
+      const fmtT = formatoDaParte(t.maquina, dado.formato, b);
+      const parte = lerParte(t.maquina, dado.fardos, dado.soltos, fmtT);
       if (parte.erro) return jsonErr(res, 400, `${t.maquina}: ${parte.erro}`);
-      partes.push({ maq: t.maquina, id: b.id, parte, formato: lerFormatoDaMaquina(t.maquina, dado.formato),
+      partes.push({ maq: t.maquina, id: b.id, parte, formato: fmtT,
                     origem: dado.formato_origem === 'sugerido' ? 'sugerido' : 'escolhido' });
     }
     if (faltam.length) {
@@ -485,15 +513,16 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const bid = String(body.id || '').trim().toUpperCase();
     const e = bid && dbStmts.getEtiqueta.get(bid);
     if (!e) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
-    if (e.tipo !== 'extrusao') return jsonErr(res, 400, `${bid} não é bobina (é ${e.tipo})`);
+    if (!ehBobinaCorte(e)) return jsonErr(res, 400, `${bid} não é bobina (é ${e.tipo})`);
     const ja = db.prepare(`SELECT 1 FROM inventario_bobinas_itens WHERE inventario_id=? AND etiqueta_id=?`).get(inv.id, bid);
     if (ja) return jsonOk(res, { repetida: true, id: bid });
     const situacao = situacaoBobina(e);
     const operador = (body.operador ? String(body.operador).trim().slice(0, 80) : null) || null;
     db.prepare(`INSERT INTO inventario_bobinas_itens (inventario_id, etiqueta_id, lido_em, situacao, operador)
                   VALUES (?, ?, ?, ?, ?)`).run(inv.id, bid, new Date().toISOString(), situacao, operador);
+    const eb = comoBobina(e);
     return jsonOk(res, { lida: true, id: bid, situacao,
-      bobina: { cor: e.cor, tipo_bobina: e.tipo_bobina, largura: e.largura, peso: e.peso, destino: e.destino } });
+      bobina: { cor: eb.cor, tipo_bobina: eb.tipo_bobina, largura: eb.largura, peso: eb.peso, destino: eb.destino } });
   }
   if (pathname === '/bobinas/inventario/remover' && req.method === 'POST') {
     let body; try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
@@ -544,7 +573,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (hashSenha((body && body.senha) || '') !== hashAtual) return jsonErr(res, 401, 'Senha de supervisor incorreta.');
     const n = sql => db.prepare(sql).get().n;
     const bobinas = db.prepare(`SELECT id, destino, baixa_em, baixa_operador, fardos, bling_pedido_id FROM etiquetas
-                                   WHERE tipo = 'extrusao' AND status = 'consumida' ORDER BY baixa_em`).all();
+                                   WHERE ${SQL_BOBINA_CORTE} AND status = 'consumida' ORDER BY baixa_em`).all();
     const voltam = bobinas.filter(b => !b.bling_pedido_id);
     const ficam  = bobinas.filter(b =>  b.bling_pedido_id);
     const contagem = {
@@ -692,7 +721,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const bid = String(body.id || '').trim().toUpperCase();
     const e = bid && dbStmts.getEtiqueta.get(bid);
     if (!e) return jsonErr(res, 404, `Etiqueta ${bid} não encontrada`);
-    if (e.tipo !== 'extrusao' || e.status !== 'consumida' || !e.destino)
+    if (!ehBobinaCorte(e) || e.status !== 'consumida' || !e.destino)
       return jsonErr(res, 400, `${bid} não está registrada numa sacoleira`);
     // Bobina de REFUGO reaproveitada (02/10/2026): desfazer a montagem nova
     // devolve ela ao estoque como refugo, com a montagem anterior intacta.
@@ -732,7 +761,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (parc > 0)
       return jsonErr(res, 409, `${bid} já tem ${txtPacotes(parc)} informados em fim de turno — foi usada, não dá para desfazer`);
     const ultima = db.prepare(
-      `SELECT id FROM etiquetas WHERE tipo='extrusao' AND destino = ? AND baixa_em IS NOT NULL
+      `SELECT id FROM etiquetas WHERE ${SQL_BOBINA_CORTE} AND destino = ? AND baixa_em IS NOT NULL
           ORDER BY baixa_em DESC LIMIT 1`).get(e.destino);
     if (!ultima || ultima.id !== bid)
       return jsonErr(res, 409, `Só dá para desfazer a última bobina da Sacoleira ${e.destino} (${ultima ? ultima.id : '—'})`);
@@ -754,9 +783,13 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina aberta`);
     if (lerFardos(body.fardos) === null) return jsonErr(res, 400, `Informe quantos fardos a bobina ${a.id} deu`);
-    const parte = lerParte(sac, body.fardos, body.soltos, lerFormatoDaMaquina(sac, body.formato));
+    // Bobina AD não volta como refugo (04/12/2026): o refugo é repesado em
+    // Outras pesagens como bobina da extrusão. Se sobrou, finalize sem "acabou".
+    if (body.refugo === true && ehBobinaAD(a))
+      return jsonErr(res, 400, `A ${a.id} é bobina alta densidade: não volta como refugo pelo coletor. Use ✓ Bobina finalizou.`);
+    const formatoFim = formatoDaParte(sac, body.formato, a);
+    const parte = lerParte(sac, body.fardos, body.soltos, formatoFim);
     if (parte.erro) return jsonErr(res, 400, parte.erro);
-    const formatoFim = lerFormatoDaMaquina(sac, body.formato);
     const operador = (body.operador ? String(body.operador).trim().slice(0, 80) : null) || null;
     // REFUGO pelo coletor (06/10/2026, Gustavo): mesma conta do encerrar,
     // motivo 'refugo'. A bobina sai da máquina sem acabar e fica AGUARDANDO
@@ -803,6 +836,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
     if (!sac) return jsonErr(res, 400, 'Sacoleira inválida (P1 ou P2)');
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina montada`);
+    if (ehBobinaAD(a))
+      return jsonErr(res, 400, `A ${a.id} é bobina alta densidade: só corta ${formatoDaParte(sac, null, a) || 'o formato dela'}, não troca de formato.`);
     const pend = setupDaBobina(a.id);
     if (pend && !pend.definido_em)
       return jsonErr(res, 409, `Já há uma troca de formato na ${sac} aguardando a sacoleira mudar o comprimento`);
@@ -868,9 +903,15 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // Só os formatos da máquina; vira formato_origem 'corrigido', que a VPS
     // respeita (não troca pelo CLP).
     let formatoNovo = null;
+    // Parte de bobina AD: o formato é o da bobina (04/12/2026); outro é recusado.
+    const etqParte = dbStmts.getEtiqueta.get(parte.etiqueta_id);
     if (body.formato !== undefined && body.formato !== null && body.formato !== '') {
-      formatoNovo = lerFormatoDaMaquina(parte.maquina, body.formato);
-      if (!formatoNovo) return jsonErr(res, 400, `Formato ${body.formato} não é da ${parte.maquina}`);
+      formatoNovo = ehBobinaAD(etqParte) ? (formatoDaParte(parte.maquina, null, etqParte) === String(body.formato).trim().toLowerCase().replace(/\s/g, '')
+                                              ? formatoDaParte(parte.maquina, null, etqParte) : null)
+                                         : lerFormatoDaMaquina(parte.maquina, body.formato);
+      if (!formatoNovo) return jsonErr(res, 400, ehBobinaAD(etqParte)
+        ? `A ${parte.etiqueta_id} é bobina alta densidade: o formato é ${formatoDaParte(parte.maquina, null, etqParte)}`
+        : `Formato ${body.formato} não é da ${parte.maquina}`);
       if (formatoNovo === parte.formato) formatoNovo = null;
     }
     const soltosAntes = Number(parte.soltos_fim) || 0;
@@ -980,7 +1021,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
       const bobinas = db.prepare(
         `SELECT id, cor, tipo_bobina, largura, peso, baixa_em, baixa_operador AS operador, bling_pedido_id AS pedido,
                   fardos, pacotes, encerrada_em, encerrada_motivo, formato_cortado
-             FROM etiquetas WHERE tipo = 'extrusao' AND destino = ? AND baixa_em IS NOT NULL
+             FROM etiquetas WHERE ${SQL_BOBINA_CORTE} AND destino = ? AND baixa_em IS NOT NULL
               AND baixa_em <= ? AND (encerrada_em IS NULL OR encerrada_em >= ?)
             ORDER BY baixa_em DESC`).all(maq, fim, ini);
       // Bobina que saiu DESTA máquina como refugo e já voltou em outra
