@@ -12,6 +12,9 @@ TC60 (360x640):
   4. Recarregar a página: a nota vem da sessão, não pede de novo.
   5. Corrigir pela faixa: 999 → servidor grava "999".
   6. Finalizar: a próxima carga pede a nota de novo.
+     Bipe da DANFE (chave): NF e CNPJ; recarregar ou outra pessoa antes da
+     1ª etiqueta pede de novo; carga fechada em outro aparelho não deixa a
+     nota para a próxima; bipe de etiqueta/chave curta na tela avisa.
   7. "Sem nota" só com dois toques.
   8. Retorno nunca pede nota.
   9. TC60: o teclado cabe na largura (sem rolagem para o lado).
@@ -66,6 +69,17 @@ def entrar(pg, base):
     senha(pg)
 
 
+CHAVE = "35261151254159000173550010013529061354290170"   # NF 1.352.906 da Karina
+
+
+def bipar(pg, codigo):
+    """Leitor-teclado do Mini PC: os caracteres + Enter, sem campo em foco."""
+    pg.evaluate("() => document.activeElement && document.activeElement.blur && document.activeElement.blur()")
+    pg.keyboard.type(codigo, delay=5)
+    pg.keyboard.press("Enter")
+    pg.wait_for_timeout(700)
+
+
 def tecla(pg, t):
     pg.locator("#tela-nota .tn-tecla", has_text=t).first.click()
 
@@ -87,12 +101,19 @@ def rodar(pw, base, nome, viewport):
     pg.on("pageerror", lambda e: erros.append(str(e)))
     pg.on("dialog", lambda d: d.accept())
     entrar(pg, base)
-    pg.evaluate("() => localStorage.removeItem('eko_nf_recebimento')")
 
     # 1. só a tela da nota
     ok(pg.locator("#tela-nota").is_visible(), "a tela da nota aparece ao entrar")
     ok(not pg.locator("#bloco-mat").is_visible(), "os blocos de pesagem ficam escondidos")
     ok(pg.locator("#tn-ok").is_disabled(), "CONTINUAR apagado sem número")
+
+    # 1b. leitor com a tela da nota aberta (leitor-teclado: caracteres + Enter)
+    bipar(pg, "R0000001")
+    ok(pg.locator("#tela-nota").is_visible() and "não é o código da nota" in pg.locator("#tn-erro").inner_text(),
+       "bipe de etiqueta na tela da nota: avisa e não sai da tela", pg.locator("#tn-erro").inner_text())
+    bipar(pg, CHAVE[:36] + CHAVE[40:])
+    ok(pg.locator("#tela-nota").is_visible() and "40 algarismos" in pg.locator("#tn-erro").inner_text(),
+       "chave com 40 algarismos: recusa e diz quantos", pg.locator("#tn-erro").inner_text())
 
     # 2. teclado
     for t in "12345":
@@ -139,6 +160,31 @@ def rodar(pw, base, nome, viewport):
     ok(fim.get("fim") and fim.get("nota_fiscal") == "999", "finalizou com a nota 999", fim.get("nota_fiscal"))
     senha(pg)   # finalizou a própria: a senha é pedida de novo (encerrouProcesso)
     ok(pg.locator("#tela-nota").is_visible(), "carga seguinte: pede a nota de novo")
+
+    # 6b. bipe da DANFE
+    bipar(pg, CHAVE)
+    ok(not pg.locator("#tela-nota").is_visible() and "NF 1.352.906" in pg.locator("#banner-nf").inner_text(),
+       "bipou a chave: NF 1.352.906 e segue", pg.locator("#banner-nf").inner_text())
+    ok("51.254.159/0001-73" in pg.locator("body").inner_text(), "mostra o CNPJ do fornecedor da chave")
+    # recarregar antes da 1ª etiqueta: a nota não fica guardada no aparelho
+    entrar(pg, base)
+    ok(pg.locator("#tela-nota").is_visible(), "recarregou sem pesar: pede a nota de novo")
+    bipar(pg, CHAVE)
+    # outra pessoa entra antes da 1ª etiqueta: pede de novo
+    pg.evaluate("() => iniciarTelaMP()"); pg.wait_for_timeout(800); senha(pg)
+    ok(pg.locator("#tela-nota").is_visible(), "outra pessoa entrou sem pesar: pede a nota de novo")
+    bipar(pg, CHAVE)
+    imprimir_aditivo(pg)
+    s = sessao_rec(base)
+    ok(s and s.get("nota_fiscal") == "1352906" and s.get("nota_chave") == CHAVE, "sessão com nota e chave bipada",
+       s and (s.get("nota_fiscal"), s.get("nota_chave")))
+
+    # 6c. carga fechada em outro aparelho: a próxima não herda a nota
+    req(base, f"/sessoes/{s['id']}/cancelar", {})
+    pg.evaluate("() => { setQtd(2); return imprimir(); }"); pg.wait_for_timeout(1500)
+    ok(pg.locator("#tela-nota").is_visible() and not pg.locator("#banner-nf").is_visible(),
+       "carga fechada em outro aparelho: a tela pede a nota de novo")
+    ok(sessao_rec(base) is None, "e não abriu sessão nova com a nota velha")
 
     # 7. sem nota em dois toques
     pg.locator("#tn-sem").click(); pg.wait_for_timeout(200)

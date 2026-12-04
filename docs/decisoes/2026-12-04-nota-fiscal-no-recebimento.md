@@ -15,11 +15,19 @@ vem a tela de pesagem de sempre.
   apagar, limpar, CONTINUAR. "Sem nota" pede dois toques (carga sem nota:
   empréstimo, transferência). A nota aparece na faixa "RECEBIMENTO EM
   ANDAMENTO" com ✎ para corrigir. Retorno não pede nota.
-- **Antes da 1ª etiqueta** a nota fica no aparelho (localStorage, 12 h) e vai
-  junto quando a sessão abre. Com sessão aberta, a correção vai ao servidor.
+- **Bipe da DANFE** (Gustavo, 04/12, depois de testar uma chave real): com a
+  tela da nota aberta, o leitor lê o código de barras da DANFE (a chave de
+  acesso, 44 algarismos). Dígito verificador, modelo 55 e tamanho conferidos;
+  sai o número da nota e o CNPJ do emitente (aparece na tela). A chave fica
+  em `sessoes.nota_chave` e vai ao Bling junto (`NF 1352906 · CHAVE …`).
+  Etiqueta bipada com a tela da nota aberta não marca nada (avisa).
+- **Antes da 1ª etiqueta** a nota fica só na memória da página e vai junto
+  quando a sessão abre. Recarregar ou outra pessoa entrar pede de novo.
+  Com sessão aberta, a correção vai ao servidor.
 - **Servidor**: `sessoes.nota_fiscal` (migração leve); `POST /sessoes` aceita
-  `nota_fiscal`; `POST /sessoes/:id/nota-fiscal` corrige até o pedido ir ao
-  Bling (depois 409). Regra do número em `lib/nota-fiscal.js`: só algarismos,
+  `nota_fiscal` e `nota_chave`; `POST /sessoes/:id/nota-fiscal` corrige
+  enquanto a sessão está aberta (finalizada ou cancelada: 409 com
+  `sessao_fechada`). Regra do número em `lib/nota-fiscal.js`: só algarismos,
   zeros e pontos da DANFE caem, até 9 algarismos, ou "SEM NOTA".
 - **Bling**: o pedido de compra do recebimento leva `observacoesInternas` =
   `NF 12345` (ou `SEM NOTA`). O campo `observacoes` não muda: a VPS lê nele o
@@ -45,9 +53,20 @@ vem a tela de pesagem de sempre.
 
 ## Não medido / em aberto
 
-- **Chave de acesso (44 algarismos)** não é pedida: digitar 44 números no
-  teclado da tela é pesado e fácil de errar. Se for útil, o caminho é ler da
-  foto da nota no painel ou pelo código de barras da DANFE com o leitor.
+- **Revisão do 1º commit (04/12):** nota guardada no aparelho (localStorage)
+  passava para a carga ou pessoa seguinte, e a carga fechada em outro
+  aparelho deixava a nota para a carga nova → a nota mora na memória da
+  página e a carga fechada por fora zera a nota. A correção da nota só vale
+  com a sessão aberta (`fim IS NULL`). A 2ª via sai com a data da carga.
+  A NF na etiqueta é alinhada à direita (fonte 4 = 16 pontos por letra) para
+  não encostar no "PARCIAL".
+- **Chave digitada** não existe: 44 números no teclado da tela é pesado e
+  fácil de errar. Ou bipa, ou digita só o número.
+- **O que a chave NÃO tem:** peso, valor, itens, data exata (só o mês) e o
+  destinatário. As notas da Karina vêm para a NEXA PACK (63.327.044/0001-40),
+  não para a Ekoplastic. O XML completo só pela DF-e da SEFAZ com o
+  certificado A1 da destinatária (não existe na VPS) ou exportando do Conta
+  Azul da NEXA.
 - A nota não chega ao banco da VPS pelo exportador
   (`C:\eko-push\exportar-pesagem.js`, fora deste repositório): a VPS lê a
   nota do pedido no Bling.

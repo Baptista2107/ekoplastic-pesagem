@@ -42,6 +42,11 @@ function ok(cond, msg, extra) {
   else { falhou++; console.log(`  \x1b[31m✗\x1b[0m ${msg}`);
          if (extra !== undefined) console.log('      →', JSON.stringify(extra).slice(0, 600)); }
 }
+function comBanco(fn) {
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(DB1);
+  try { return fn(db); } finally { db.close(); }
+}
 async function req(metodo, rota, corpo) {
   const opc = { method: metodo, headers: {} };
   if (corpo !== undefined) { opc.body = JSON.stringify(corpo); opc.headers['Content-Type'] = 'application/json'; }
@@ -177,7 +182,7 @@ async function finalizar(sid) {
        'observacoes (a que a VPS lê) continua igual, sem a nota', f1.pedido && f1.pedido.corpo.observacoes);
     const res1 = await esperarResumos(antes + 1);
     const epl1 = res1[res1.length - 1] || '';
-    ok(/A470,24,0,4,1,1,N,"NF 12345"/.test(epl1), 'resumo impresso com "NF 12345" no topo', epl1.slice(0, 400));
+    ok(/A\d+,24,0,4,1,1,N,"NF 12345"/.test(epl1), 'resumo impresso com "NF 12345" no topo', epl1.slice(0, 400));
 
     console.log('\n[5] Correção da nota');
     const r2 = await recebimento({ nota_fiscal: '111' });
@@ -219,6 +224,59 @@ async function finalizar(sid) {
     const epl2 = res2[res2.length - 1] || '';
     ok(/"NF 4321"/.test(epl2) && /2a VIA/.test(epl2) && !/PARCIAL/.test(epl2), '2ª via com "NF 4321", "2a VIA" e sem PARCIAL', epl2.slice(0, 400));
     ok((await req('POST', '/sessoes/99999999/reimprimir-resumo')).status === 404, 'sessão que não existe: 404');
+    const viaRet = await req('POST', `/sessoes/${ret.body.sessao_id}/reimprimir-resumo`);
+    ok(viaRet.status === 400, '2ª via de retorno: 400 (só recebimento)', viaRet.body);
+    // 2ª via de carga antiga sai com a data da CARGA, não a de hoje.
+    comBanco(db => db.prepare(`UPDATE sessoes SET fim = '2026-11-27T21:05:00.000Z' WHERE id = ?`).run(r5.sid));
+    const n1 = resumosImpressos().length;
+    await req('POST', `/sessoes/${r5.sid}/reimprimir-resumo`);
+    const res3 = await esperarResumos(n1 + 1);
+    const epl3 = res3[res3.length - 1] || '';
+    ok(/"27\/11\/2026 18:05 {3}Pag 1\/1 {3}2a VIA"/.test(epl3), '2ª via com a data da carga (27/11/2026 18:05)', (epl3.match(/A30,120[^\n]*/) || [])[0]);
+
+    console.log('\n[8] Chave de acesso (código de barras da DANFE)');
+    const CH = '35261151254159000173550010013529061354290170';   // NF 1.352.906 da Karina, nov/2026
+    const lc = srv.lerChave(CH);
+    ok(lc.ok && lc.nota === '1352906' && lc.cnpj === '51254159000173' && lc.uf === '35' && lc.aamm === '2611' && lc.serie === '1',
+       'chave real: NF 1352906, CNPJ 51254159000173, SP, nov/26, série 1', lc);
+    ok(tela.lerChave('3526 1151 2541 5900 0173 5500 1001 3529 0613 5429 0170').ok, 'com os espaços da DANFE também lê');
+    const curta = tela.lerChave(CH.slice(0, 36) + CH.slice(40));
+    ok(!curta.ok && curta.pareceChave && /40 algarismos/.test(curta.erro), 'faltando 4 algarismos: recusa e diz quantos', curta);
+    const dvErrado = tela.lerChave(CH.slice(0, 43) + '1');
+    ok(!dvErrado.ok && /dígito verificador/.test(dvErrado.erro), 'dígito verificador errado: recusa', dvErrado);
+    const troca = tela.lerChave(CH.slice(0, 30) + '9' + CH.slice(31));
+    ok(!troca.ok && troca.pareceChave, 'um algarismo trocado no meio: recusa', troca);
+    const base65 = CH.slice(0, 20) + '65' + CH.slice(22, 43);
+    const nfce = tela.lerChave(base65 + tela.dvChave(base65));
+    ok(!nfce.ok && /modelo 65/.test(nfce.erro), 'NFC-e (modelo 65): recusa', nfce);
+    ok(!tela.lerChave('R0001234').pareceChave && !tela.lerChave('12345').pareceChave, 'etiqueta e número curto não são chave');
+
+    const r6 = await recebimento({ nota_fiscal: '1352906', nota_chave: CH });
+    ok(r6.s.status === 200, 'abre com nota + chave', r6.s.body);
+    const s6 = (await req('GET', `/sessoes/${r6.sid}`)).body.sessao;
+    ok(s6.nota_fiscal === '1352906' && s6.nota_chave === CH, 'gravou nota e chave', s6);
+    const outra = await req('POST', '/sessoes', { tipo: 'recebimento', fornecedor: 'Cedro', nota_fiscal: '999', nota_chave: CH });
+    ok(outra.status === 400 && /1352906/.test(outra.body.erro), 'chave de outra nota: 400', outra.body);
+    const f6 = await finalizar(r6.sid);
+    ok(f6.pedido && f6.pedido.corpo.observacoesInternas === `NF 1352906 · CHAVE ${CH}`, 'Bling: "NF 1352906 · CHAVE …"', f6.pedido && f6.pedido.corpo);
+    const r7 = await recebimento({ nota_fiscal: '1352906', nota_chave: CH });
+    await req('POST', `/sessoes/${r7.sid}/nota-fiscal`, { nota_fiscal: '1352907' });
+    const s7 = (await req('GET', `/sessoes/${r7.sid}`)).body.sessao;
+    ok(s7.nota_fiscal === '1352907' && s7.nota_chave === null, 'corrigiu digitando: a chave antiga sai', s7);
+    await req('POST', `/sessoes/${r7.sid}/cancelar`);
+    const canc = await req('POST', `/sessoes/${r7.sid}/nota-fiscal`, { nota_fiscal: '1' });
+    ok(canc.status === 409 && canc.body.sessao_fechada, 'sessão cancelada: 409 com sessao_fechada', canc.body);
+
+    console.log('\n[9] Etiqueta: NF não encosta no "PARCIAL"');
+    const r8 = await recebimento({ nota_fiscal: '123456789' });
+    const n2 = resumosImpressos().length;
+    await req('POST', `/sessoes/${r8.sid}/relatorio-atual`);
+    const res4 = await esperarResumos(n2 + 1);
+    const epl4 = res4[res4.length - 1] || '';
+    const mx = epl4.match(/A(\d+),24,0,4,1,1,N,"NF 123456789"/);
+    ok(/RESUMO RECEBIMENTO - PARCIAL/.test(epl4) && mx && Number(mx[1]) >= 30 + 28 * 16 && Number(mx[1]) + 12 * 16 <= 780,
+       'NF começa depois do fim do título PARCIAL (≥478) e cabe na etiqueta (≤780)', mx && mx[0]);
+    await req('POST', `/sessoes/${r8.sid}/cancelar`);
   } catch (e) {
     falhou++;
     console.error('\n\x1b[31mERRO NO TESTE:\x1b[0m', e.stack || e.message);

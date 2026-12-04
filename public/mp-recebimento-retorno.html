@@ -1569,8 +1569,8 @@ body.modo-retorno #btn-corrigir { display: none; }
          o Mini PC não tem teclado. Sem nota = carga que chegou sem nota. -->
     <div class="tela-nota" id="tela-nota" role="dialog" aria-label="Número da nota">
       <div class="tn-titulo">📄 NÚMERO DA NOTA</div>
-      <div class="tn-sub" id="tn-sub">Digite o número da nota fiscal desta carga antes de pesar.</div>
-      <div class="tn-valor vazio" id="tn-valor">toque nos números</div>
+      <div class="tn-sub" id="tn-sub">Bipe o código de barras da nota (DANFE) ou digite o número antes de pesar.</div>
+      <div class="tn-valor vazio" id="tn-valor">bipe a nota ou toque nos números</div>
       <div class="tn-erro" id="tn-erro"></div>
       <div class="tn-teclado">
         <button type="button" class="tn-tecla" onclick="teclaNota('1')">1</button>
@@ -2137,6 +2137,7 @@ let estado = {
   modo: 'recebimento',          // 'recebimento' ou 'retorno'
   // — Recebimento —
   notaFiscal: null,             // '12345' | 'SEM NOTA' | null (04/12/2026: pede antes de pesar)
+  notaChave: null,              // chave de acesso (44) quando a nota foi BIPADA
   material: null, fornecedor: null, cor: null,
   pesoBruto: 0, tara: 0, qtdSacos: 0,
   compPesar: false,               // aditivo pesado na balança em vez de contar sacos (16/11/2026)
@@ -2197,12 +2198,12 @@ async function garantirSessao(tipo, fornecedor) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tipo, fornecedor: fornecedor || null, operador: (window.EKO_RESPONSAVEL || null),
-                             nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null }),
+                             nota_fiscal: tipo === 'recebimento' ? (estado.notaFiscal || null) : null,
+                             nota_chave:  tipo === 'recebimento' ? (estado.notaChave || null) : null }),
     });
     const d = await r.json();
     if (!d.ok) throw new Error(d.erro || 'falha ao abrir sessão');
     estado[key] = d.sessao_id;
-    if (tipo === 'recebimento') limparNotaLocal();   // a nota agora mora na sessão
     // Quem abriu é o dono, como na Retirada (16/11/2026, 4ª revisão, achado
     // M2): o dono só vinha da restauração; com /sessoes/abertas em erro depois
     // do "trocar", quem entrava trabalhava na sessão de outro sem a caixa.
@@ -2233,6 +2234,14 @@ async function enviarNaSessao(tipo, fornecedor, enviar) {
   let resp = await enviar(sid);
   let d = await resp.json();
   if (resp.status === 409 && d && d.sessao_fechada) {
+    // Recebimento: a nota desta tela era da carga fechada — não reabre com
+    // ela (revisão de 04/12). Nada foi impresso; pede a nota da carga nova.
+    if (tipo === 'recebimento') {
+      cargaFechadaEmOutroAparelho();
+      const err = new Error(MSG_CARGA_FECHADA);
+      err.recusa = true;
+      throw err;
+    }
     showToast('warn', '↩', `A sessão #${sid} já tinha sido fechada — começando uma nova`, 5000);
     estado[key] = null;
     if (tipo === 'retorno') estado.retItens = []; else estado.itens = [];
@@ -2248,26 +2257,42 @@ async function enviarNaSessao(tipo, fornecedor, enviar) {
 
 // ─── NÚMERO DA NOTA (04/12/2026, desenho do Gustavo) ───
 // Recebimento sem nota não pesa: a tela da nota cobre o modo até o operador
-// digitar o número (ou tocar duas vezes em "Sem nota"). Antes da 1ª etiqueta
-// a nota fica no aparelho (localStorage, vale 12 h) e vai junto quando a
-// sessão abre; com a sessão aberta, a correção vai direto ao servidor.
-const CHAVE_NF_LOCAL = 'eko_nf_recebimento';
-const NF_LOCAL_VALE_MS = 12 * 60 * 60 * 1000;
+// digitar o número, BIPAR o código de barras da DANFE (a chave de acesso) ou
+// tocar duas vezes em "Sem nota". Antes da 1ª etiqueta a nota fica só na
+// memória da página (recarregar ou trocar de pessoa pede de novo: revisão de
+// 04/12, nota guardada no aparelho passava para a carga/pessoa seguinte) e
+// vai junto quando a sessão abre; com a sessão aberta, a correção vai direto
+// ao servidor.
 let _nfDigitando = '';
 let _nfEditando = false;
 let _semNotaArmado = false, _semNotaTimer = null;
 
-function lerNotaLocal() {
-  try {
-    const o = JSON.parse(localStorage.getItem(CHAVE_NF_LOCAL) || 'null');
-    if (o && o.nota && Date.now() - Number(o.em || 0) < NF_LOCAL_VALE_MS) return o.nota;
-  } catch (e) {}
-  return null;
+
+function telaNotaAberta() {
+  return estado.modo === 'recebimento' && document.getElementById('modo-recebimento').classList.contains('pedindo-nota');
 }
-function guardarNotaLocal(nota) {
-  try { localStorage.setItem(CHAVE_NF_LOCAL, JSON.stringify({ nota, em: Date.now() })); } catch (e) {}
+
+// A carga desta tela foi fechada em outro aparelho (coletor, "sessão de
+// outro"): a nota era DELA. Zera tudo e pede a nota da carga nova.
+function cargaFechadaEmOutroAparelho() {
+  estado.sessaoRecebimento = null;
+  estado.itens = [];
+  zerarNota();
+  try { renderHistorico(); atualizarBadgesPai(); atualizarEstadoBlocos(); } catch (e) {}
 }
-function limparNotaLocal() { try { localStorage.removeItem(CHAVE_NF_LOCAL); } catch (e) {} }
+const MSG_CARGA_FECHADA = 'O recebimento anterior foi fechado em outro aparelho — digite a nota desta carga';
+
+// Bipe com a tela da nota aberta (leitor-teclado do Mini PC ou app do coletor).
+function lerBipeNota(raw) {
+  const ch = EkoNota.lerChave(raw);
+  if (ch.ok) { confirmarNota(ch.nota, ch.chave); return; }
+  if (ch.pareceChave) { erroNota(ch.erro); beepErro(); return; }
+  // Teclado físico (coletor, teclado USB): número + Enter.
+  const nf = EkoNota.normalizar(raw);
+  if (nf.ok && nf.nota !== EkoNota.SEM_NOTA) { confirmarNota(nf.nota); return; }
+  erroNota('Isso não é o código da nota — bipe o código de barras da DANFE ou digite o número');
+  beepWarn();
+}
 
 function erroNota(msg) { document.getElementById('tn-erro').textContent = msg || ''; }
 
@@ -2287,12 +2312,12 @@ function atualizarTelaNota() {
   else chip.style.display = 'none';
   const v = document.getElementById('tn-valor');
   if (_nfDigitando) { v.textContent = _nfDigitando; v.classList.remove('vazio'); }
-  else { v.textContent = 'toque nos números'; v.classList.add('vazio'); }
+  else { v.textContent = 'bipe a nota ou toque nos números'; v.classList.add('vazio'); }
   document.getElementById('tn-ok').disabled = !_nfDigitando;
   document.getElementById('tn-voltar').style.display = (_nfEditando && estado.notaFiscal) ? '' : 'none';
   document.getElementById('tn-sub').textContent = _nfEditando && estado.notaFiscal
     ? `Corrigir a nota (hoje: ${EkoNota.rotulo(estado.notaFiscal)})`
-    : 'Digite o número da nota fiscal desta carga antes de pesar.';
+    : 'Bipe o código de barras da nota (DANFE) ou digite o número antes de pesar.';
 }
 
 function teclaNota(t) {
@@ -2319,9 +2344,10 @@ function fecharTelaNota() {
 }
 
 // Grava a nota: com sessão aberta no servidor (rota repete sem efeito);
-// sem sessão, no aparelho até a 1ª etiqueta abrir a sessão.
+// sem sessão, na memória até a 1ª etiqueta abrir a sessão. chave = a chave
+// de acesso quando veio do bipe (vai ao Bling junto com o número).
 let _nfGravando = false;
-async function confirmarNota(valor) {
+async function confirmarNota(valor, chave) {
   if (_nfGravando) return false;                     // dois toques no CONTINUAR
   const nf = EkoNota.normalizar(valor != null ? valor : _nfDigitando);
   if (!nf.ok) { erroNota(nf.erro); beepWarn(); return false; }
@@ -2333,20 +2359,30 @@ async function confirmarNota(valor) {
       try {
         const r = await fetch(`${URL_SESSAO}/${sid}/nota-fiscal`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nota_fiscal: nf.nota }),
+          body: JSON.stringify({ nota_fiscal: nf.nota, nota_chave: chave || null }),
         });
         d = await r.json();
       } catch (e) { erroNota('Sem conexão com o servidor — tente de novo'); beepErro(); return false; }
+      if (d && d.sessao_fechada) {
+        cargaFechadaEmOutroAparelho();
+        _nfEditando = false;
+        atualizarTelaNota();
+        erroNota(MSG_CARGA_FECHADA);
+        beepWarn();
+        return false;
+      }
       if (!d || !d.ok) { erroNota((d && d.erro) || 'Não deu para gravar a nota'); beepWarn(); return false; }
-    } else {
-      guardarNotaLocal(nf.nota);
     }
   } finally { _nfGravando = false; }
   estado.notaFiscal = nf.nota;
+  estado.notaChave = chave || null;
   _nfDigitando = ''; _nfEditando = false;
   erroNota(''); desarmarSemNota();
   beepOk();
-  showToast('ok', '📄', nf.nota === EkoNota.SEM_NOTA ? 'Recebimento SEM NOTA — pode pesar' : `${EkoNota.rotulo(nf.nota)} — pode pesar`);
+  const ch = chave ? EkoNota.lerChave(chave) : null;
+  showToast('ok', '📄', nf.nota === EkoNota.SEM_NOTA ? 'Recebimento SEM NOTA — pode pesar'
+    : ch && ch.ok ? `${EkoNota.rotulo(nf.nota)} bipada · CNPJ ${EkoNota.formatarCnpj(ch.cnpj)} — pode pesar`
+    : `${EkoNota.rotulo(nf.nota)} — pode pesar`, ch ? 6000 : undefined);
   atualizarEstadoBlocos();
   return true;
 }
@@ -2369,7 +2405,7 @@ function semNota() {
 // Carga nova (finalizou ou cancelou): a próxima pede a nota de novo.
 function zerarNota() {
   estado.notaFiscal = null;
-  limparNotaLocal();
+  estado.notaChave = null;
   _nfDigitando = ''; _nfEditando = false;
 }
 
@@ -3305,6 +3341,17 @@ function onLeu(codigo) {
 /* </leitor-app> */
 
 function processarBipeRaw(raw) {
+  // Nota fiscal (04/12/2026): com a tela da nota aberta, o bipe é a nota
+  // (código de barras da DANFE) — nunca marca etiqueta escondida atrás dela.
+  if (telaNotaAberta()) { lerBipeNota(raw); return; }
+  const chq = EkoNota.lerChave(raw);
+  if (chq.ok || chq.pareceChave) {
+    showToast('warn', '📄', estado.modo === 'recebimento'
+      ? 'Isso é o código de barras da nota fiscal — para trocar a nota toque em NF ✎ na faixa'
+      : 'Isso é o código de barras de uma nota fiscal, não de uma etiqueta');
+    beepWarn();
+    return;
+  }
   // Aceita formatos:
   //   "R0000101", "T0000005"  ← do leitor de barcode (formato oficial)
   //   "0001", "#0001", "1"    ← digitação manual (assume modo ativo)
@@ -4632,6 +4679,7 @@ async function restaurarSessoesAbertas() {
         // Nota da sessão (04/12/2026). Sessão de antes da nota: a tela pede
         // e grava nela pela rota /nota-fiscal.
         estado.notaFiscal = s.nota_fiscal || null;
+        estado.notaChave  = s.nota_chave || null;
         temRec = true;
         if (itens.length > 0) {
           const primeiro = itens[0];   // mais antigo cronologicamente
@@ -4863,9 +4911,13 @@ function segurarLeitor(p) {
 }
 let _telaIniciada = false;
 function iniciarTelaMP() {
-  if (_telaIniciada) { mostrarResponsavel(); segurarLeitor(restaurarSessoesAbertas().then(conferirSessaoDeOutro)); return; }
+  if (_telaIniciada) {
+    // Outra pessoa entrou: nota digitada sem nenhuma etiqueta impressa era da
+    // pessoa/carga anterior (revisão de 04/12) — pede de novo.
+    if (!estado.sessaoRecebimento) { zerarNota(); atualizarEstadoBlocos(); }
+    mostrarResponsavel(); segurarLeitor(restaurarSessoesAbertas().then(conferirSessaoDeOutro)); return;
+  }
   _telaIniciada = true;
-  estado.notaFiscal = lerNotaLocal();   // nota digitada antes da 1ª etiqueta (sessão aberta manda por cima)
   renderMateriais();
   atualizarEstadoBlocos();
   atualizarQtd();

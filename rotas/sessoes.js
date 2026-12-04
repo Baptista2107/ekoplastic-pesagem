@@ -10,7 +10,7 @@ const {
 } = require('../lib/impressao');
 const { jsonErr, jsonOk, lerBodyJson, NAO_TRATADA } = require('../lib/http');
 const { enviarSessaoBling } = require('../lib/negocio');
-const { normalizarNotaFiscal } = require('../lib/nota-fiscal');
+const { conferirNotaEChave } = require('../lib/nota-fiscal');
 
 // Devolve NAO_TRATADA quando nenhuma rota daqui atende o pedido.
 async function rotasSessoes(req, res, parsed, pathname) {
@@ -30,11 +30,12 @@ async function rotasSessoes(req, res, parsed, pathname) {
     // Nota fiscal (04/12/2026): só no recebimento. A tela pede antes de pesar;
     // sem o campo a sessão abre como antes (nota_fiscal NULL), e a tela pede
     // a nota quando restaura uma sessão assim.
-    let notaFiscal = null;
+    // Chave bipada (nota_chave) só vale se for da mesma nota.
+    let notaFiscal = null, notaChave = null;
     if (body.tipo === 'recebimento' && body.nota_fiscal != null && body.nota_fiscal !== '') {
-      const nf = normalizarNotaFiscal(body.nota_fiscal);
+      const nf = conferirNotaEChave(body.nota_fiscal, body.nota_chave);
       if (!nf.ok) return jsonErr(res, 400, nf.erro);
-      notaFiscal = nf.nota;
+      notaFiscal = nf.nota; notaChave = nf.chave;
     }
     const info = dbStmts.abrirSessao.run(
       body.tipo,
@@ -45,6 +46,7 @@ async function rotasSessoes(req, res, parsed, pathname) {
       body.turno_codigo || null,
       dataLanc,
       notaFiscal,
+      notaChave,
     );
     logI('sessao', `Aberta sessão #${info.lastInsertRowid} (${body.tipo}${body.turno_codigo ? ', turno=' + body.turno_codigo : ''}${body.operador ? ', op=' + body.operador : ''}${notaFiscal ? ', nota=' + notaFiscal : ''})`);
     return jsonOk(res, { sessao_id: info.lastInsertRowid });
@@ -182,9 +184,10 @@ async function rotasSessoes(req, res, parsed, pathname) {
     return jsonOk(res, { sessao_id: id, totais: tot, pendentes_canceladas: pendentes.length, bling: blingResp, resumo });
   }
 
-  // POST /sessoes/:id/nota-fiscal  { nota_fiscal: '12345' | 'SEM NOTA' }
-  // Grava ou corrige a nota do recebimento (04/12/2026). Recusa depois que o
-  // pedido foi ao Bling. Repetir com o mesmo número não muda nada.
+  // POST /sessoes/:id/nota-fiscal  { nota_fiscal: '12345' | 'SEM NOTA', nota_chave? }
+  // Grava ou corrige a nota do recebimento (04/12/2026). Só com a sessão
+  // ABERTA (finalizada = o pedido já foi ou está indo ao Bling). Nota
+  // digitada apaga a chave bipada antes. Repetir não muda nada.
   if ((m = pathname.match(/^\/sessoes\/(\d+)\/nota-fiscal$/)) && req.method === 'POST') {
     const id = parseInt(m[1]);
     let body;
@@ -192,12 +195,13 @@ async function rotasSessoes(req, res, parsed, pathname) {
     const s = dbStmts.getSessao.get(id);
     if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
     if (s.tipo !== 'recebimento') return jsonErr(res, 400, 'Nota fiscal só no recebimento');
-    const nf = normalizarNotaFiscal(body && body.nota_fiscal);
+    const nf = conferirNotaEChave(body && body.nota_fiscal, body && body.nota_chave);
     if (!nf.ok) return jsonErr(res, 400, nf.erro);
-    const r = dbStmts.updNotaFiscal.run(nf.nota, id);
-    if (r.changes !== 1) return jsonErr(res, 409, 'Este recebimento já foi ao Bling — a nota não muda mais por aqui');
-    if (s.nota_fiscal !== nf.nota) logI('sessao', `Nota fiscal da sessão #${id}: ${s.nota_fiscal || '(vazia)'} → ${nf.nota}`);
-    return jsonOk(res, { sessao_id: id, nota_fiscal: nf.nota });
+    const r = dbStmts.updNotaFiscal.run(nf.nota, nf.chave, id);
+    if (r.changes !== 1) return jsonErr(res, 409, 'Este recebimento já foi finalizado — a nota não muda mais por aqui', { sessao_fechada: true });
+    if (s.nota_fiscal !== nf.nota || (s.nota_chave || null) !== nf.chave)
+      logI('sessao', `Nota fiscal da sessão #${id}: ${s.nota_fiscal || '(vazia)'} → ${nf.nota}${nf.chave ? ' (chave bipada)' : ''}`);
+    return jsonOk(res, { sessao_id: id, nota_fiscal: nf.nota, nota_chave: nf.chave });
   }
 
   // POST /sessoes/:id/reimprimir-resumo
@@ -208,6 +212,9 @@ async function rotasSessoes(req, res, parsed, pathname) {
     const id = parseInt(m[1]);
     const s = dbStmts.getSessao.get(id);
     if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
+    // Só recebimento: é o que a aba Entradas reimprime (o resumo de PA tem
+    // outro desenho, sem a marca de 2ª via).
+    if (s.tipo !== 'recebimento') return jsonErr(res, 400, 'Segunda via só de recebimento');
     if (!s.fim) return jsonErr(res, 409, 'Sessão ainda aberta — use o Relatório atual');
     const r = imprimirResumoSessao(s, { segundaVia: true });
     if (!r || !r.ok) {
