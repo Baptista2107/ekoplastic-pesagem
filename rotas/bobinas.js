@@ -18,7 +18,7 @@ const {
   SQL_PACOTES_PARTE, sugerirFormato, TARAS_EIXO, turnoCorteAberto, TURNOS_CORTE,
   turnosBaixaBobina, txtPacotes,
 } = require('../lib/bobinas');
-const { turnoCorteAtrasado } = require('../lib/turno-corte-hora');
+const { turnoCorteAtrasado, proximoTurnoSugerido } = require('../lib/turno-corte-hora');
 const { jsonErr, jsonOk, lerBodyJson, NAO_TRATADA } = require('../lib/http');
 
 // Devolve NAO_TRATADA quando nenhuma rota daqui atende o pedido.
@@ -377,7 +377,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
       return { sacoleira: p, turno: t ? { ...t, atrasado: turnoCorteAtrasado(t) } : null };
     });
     const recentes = db.prepare(`SELECT * FROM turnos_corte ORDER BY inicio DESC, id DESC LIMIT 12`).all();
-    return jsonOk(res, { sacoleiras, recentes,
+    return jsonOk(res, { sacoleiras, recentes, proximo_sugerido: proximoTurnoSugerido(),
                          turnos: Object.entries(TURNOS_CORTE).map(([codigo, label]) => ({ codigo, label })) });
   }
 
@@ -415,8 +415,26 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // Body: parciais: { P1: { fardos, formato, formato_origem }, P2: {...} }
     const turno = iniciar ? String(body.turno || '').trim().toUpperCase() : null;
     if (iniciar && !TURNOS_CORTE[turno]) return jsonErr(res, 400, 'Turno inválido (A, C ou Extra)');
+    // Encerrar e JÁ iniciar o próximo (07/12/2026): `proximo` vazio/ausente =
+    // só encerra, como antes. Validado ANTES de fechar qualquer coisa.
+    const proximo = iniciar ? '' : String((body && body.proximo) || '').trim().toUpperCase();
+    if (proximo && !TURNOS_CORTE[proximo]) return jsonErr(res, 400, 'Próximo turno inválido (A, C ou Extra)');
     const fechando = maqs.map(p => turnoCorteAberto(p)).filter(Boolean);
     if (!iniciar && !fechando.length) return jsonErr(res, 409, `Nenhum turno aberto na ${maqs.join(' e ')}`);
+    // Com `proximo`, o mesmo pedido repetido (toque duplo, rede reenviando)
+    // fecharia o turno que ELE MESMO acabou de abrir. Por isso vem junto quais
+    // turnos a tela viu abertos (`turnos_ids`); se não são os abertos agora,
+    // outro pedido já fechou → recusa sem mexer em nada. Vale também para o
+    // "Nenhum" que manda `turnos_ids` (revisor de 50d84f6: um aparelho com a
+    // tela velha fechava o EXTRA recém-aberto por outro e gravava a parte de
+    // novo). Obrigatório só com `proximo`: a tela antiga não manda o campo.
+    if (!iniciar && (proximo || Array.isArray(body.turnos_ids))) {
+      const vistos = Array.isArray(body.turnos_ids) ? body.turnos_ids.map(Number).sort((a, b) => a - b) : null;
+      const abertosAgora = fechando.map(t => Number(t.id)).sort((a, b) => a - b);
+      if (!vistos || vistos.join(',') !== abertosAgora.join(','))
+        return jsonErr(res, 409, 'O turno mudou desde que esta tela abriu (outro toque ou outro aparelho). Confira o card do turno.',
+                       { turno_mudou: true });
+    }
     const partes = [], faltam = [];
     const inf = (body && typeof body.parciais === 'object' && body.parciais) || {};
     for (const t of fechando) {
@@ -452,14 +470,24 @@ async function rotasBobinas(req, res, parsed, pathname) {
                                                 fardos_fechados: p.parte.fechados, soltos: p.parte.soltos }));
 
     if (!iniciar) {
+      // o próximo abre só nas sacoleiras que fecharam agora, com a MESMA hora
+      // (sem vão), na mesma transação: ou fecha e abre, ou nada muda
+      const abrir = proximo ? fechando.map(t => t.maquina) : [];
       makeTransaction(() => {
         gravarPartes();
-        for (const t of fechando) fechar.run(agora, 'encerrado', operador, agora, t.id);
+        // com o próximo aberto junto é uma TROCA de turno (mesmo motivo do
+        // "Iniciar por cima"; o painel da VPS escreve "na troca de turno")
+        for (const t of fechando) fechar.run(agora, abrir.length ? 'troca' : 'encerrado', operador, agora, t.id);
+        for (const p of abrir)
+          db.prepare(`INSERT INTO turnos_corte (maquina, turno, inicio, aberto_por, alterado_em) VALUES (?,?,?,?,?)`)
+            .run(p, proximo, agora, operador, agora);
       })();
       logI('bobinas', `Turno do corte ENCERRADO: ${fechando.map(t => `${t.maquina} ${t.turno}`).join(', ')}`
-        + txtPartes + (operador ? ` por ${operador}` : ''));
+        + txtPartes + (abrir.length ? ` · e já INICIADO ${TURNOS_CORTE[proximo]} na ${abrir.join(' e ')}` : '')
+        + (operador ? ` por ${operador}` : ''));
       return jsonOk(res, { encerrados: fechando.map(t => ({ maquina: t.maquina, turno: t.turno, inicio: t.inicio })), fim: agora,
-                           parciais: respPartes() });
+                           parciais: respPartes(),
+                           ...(abrir.length ? { iniciado: { turno: proximo, maquinas: abrir, inicio: agora } } : {}) });
     }
     const trocados = [];
     makeTransaction(() => {

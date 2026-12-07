@@ -1233,20 +1233,34 @@ async function carregarTurnoCorte(){
 function avisoTurnoAtrasado(so){
   try{ return window.textoTurnoAtrasado ? window.textoTurnoAtrasado(TC, esc, so) : ''; }catch(e){ return ''; }
 }
-function turnoCorte(acao){
+async function turnoCorte(acao){
+  // relê o turno ANTES de montar a tela: a sugestão do próximo e os turnos
+  // abertos podem ter mudado com a tela apagada (o card só se atualiza de
+  // 60 em 60 s com a tela acesa — revisor de 50d84f6)
+  await carregarTurnoCorte();
+  if(document.getElementById('md-ok')) return;          // toque duplo no botão do card
   const iniciar=acao==='iniciar';
   const abertas=TC.sacoleiras.filter(s=>s.turno).map(s=>s.sacoleira);
   // 01/10/2026 (Gustavo): turno sempre nas DUAS sacoleiras — sem escolher máquina.
   // 19/10/2026: o Iniciar não troca turno aberto, só abre onde não há.
   let turno=null; const maqs=iniciar?TC.sacoleiras.filter(s=>!s.turno).map(s=>s.sacoleira):abertas.slice();
+  // Encerrar: próximo turno sugerido pelo relógio do Mini PC ('A'/'C'; null =
+  // o supervisor escolhe; '' = nenhum). undefined = ainda não escolhido.
+  let proximo=iniciar?'':(TC.proximo_sugerido===null||TC.proximo_sugerido===undefined?undefined:TC.proximo_sugerido);
+  const turnosVistos=iniciar?[]:TC.sacoleiras.filter(s=>s.turno).map(s=>s.turno.id);
   const parciais={};   // { P1: {fardos, formato, formato_origem} } — fardos do turno que fecha
   const fundo=document.createElement('div');
   fundo.className='modal-fundo';
   fundo.innerHTML='<div class="modal">'+
     '<h2>'+(iniciar?'Iniciar turno do corte':'Encerrar turno do corte')+'</h2>'+
-    (iniciar?'':('<div class="m-sub">Confira se está tudo certo antes de fechar: as sacoleiras ficam <b>fora de turno</b> até o próximo ser iniciado. '+
+    (iniciar?'':('<div class="m-sub">Confira se está tudo certo antes de fechar. '+
       'A bobina montada continua na máquina; a seguir peço quantos fardos ela deu <b>neste turno</b>.</div>'+
-      '<label>SENHA DO SUPERVISOR</label><input id="md-senha" class="senha" type="password" inputmode="numeric" autocomplete="off" maxlength="12">'))+
+      '<label>SENHA DO SUPERVISOR</label><input id="md-senha" class="senha" type="password" inputmode="numeric" autocomplete="off" maxlength="12">'+
+      // 07/12/2026 (Gustavo): encerrar e já iniciar o próximo, sem vão (às 18h
+      // ficava ~17 min sem turno com a sacoleira cortando)
+      '<label>JÁ INICIAR O PRÓXIMO TURNO</label><div class="fmts" id="md-proximo">'+TC.turnos.map(t=>
+      '<button class="chip" data-p="'+esc(t.codigo)+'">'+esc(t.label)+'</button>').join('')+
+      '<button class="chip" data-p="">Nenhum</button></div>'))+
     (iniciar?('<label>TURNO</label><div class="fmts" id="md-turnos">'+TC.turnos.map(t=>
       '<button class="chip" data-t="'+esc(t.codigo)+'">'+esc(t.label)+'</button>').join('')+'</div>'):'')+
     '<div class="m-resumo" id="md-resumo"></div>'+
@@ -1256,18 +1270,23 @@ function turnoCorte(acao){
   const lb=c=>(TC.turnos.find(t=>t.codigo===c)||{}).label||c;
   const pintar=()=>{
     fundo.querySelectorAll('#md-turnos .chip').forEach(c=>c.classList.toggle('sel',c.dataset.t===turno));
+    fundo.querySelectorAll('#md-proximo .chip').forEach(c=>c.classList.toggle('sel',c.dataset.p===proximo));
     const alvo=maqs.slice().sort().join(' e ')||'?';
     fundo.querySelector('#md-resumo').innerHTML=iniciar
       ? ('Começa <b>'+(turno?esc(lb(turno)):'?')+'</b> na <b>'+alvo+'</b>')
-      : ('Encerra o turno da <b>'+alvo+'</b>');
+      : ('Encerra o turno da <b>'+alvo+'</b>'+(proximo===undefined?' · <b>toque no próximo turno</b>'
+          : proximo?' e já começa <b>'+esc(lb(proximo))+'</b> na mesma hora'
+          : ' · as sacoleiras ficam <b>fora de turno</b> até alguém iniciar'));
   };
   fundo.querySelectorAll('#md-turnos .chip').forEach(c=>c.onclick=()=>{ turno=c.dataset.t; pintar(); });
+  fundo.querySelectorAll('#md-proximo .chip').forEach(c=>c.onclick=()=>{ proximo=c.dataset.p; pintar(); });
   pintar();
   const fim=()=>fundo.remove();
   fundo.querySelector('#md-cancelar').onclick=fim;
   const ok=fundo.querySelector('#md-ok');
   ok.onclick=async()=>{
     if(iniciar && !turno){ toast('erro','Toque no turno',3000); return; }
+    if(!iniciar && proximo===undefined){ toast('erro','Toque no próximo turno (ou Nenhum)',3000); return; }
     if(!maqs.length){ toast('erro',iniciar?'As duas sacoleiras já têm turno aberto':'Nenhuma sacoleira com turno aberto',3000); return; }
     const senha=iniciar?null:fundo.querySelector('#md-senha').value.trim();
     if(!iniciar && !senha){ toast('erro','Digite a senha do supervisor',3000); fundo.querySelector('#md-senha').focus(); return; }
@@ -1289,7 +1308,8 @@ function turnoCorte(acao){
       let r, d;
       for(let tentativa=0; tentativa<2; tentativa++){
         r=await fetch(URL_BASE+'/bobinas/turno-corte/'+acao,{ method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({ turno, senha, maquinas:maqs, parciais, operador:(window.EKO_RESPONSAVEL||null) }) });
+          body:JSON.stringify(Object.assign({ turno, senha, maquinas:maqs, parciais, operador:(window.EKO_RESPONSAVEL||null) },
+                                iniciar?{}:{ proximo:proximo||'', turnos_ids:turnosVistos })) });
         d=await r.json();
         // Bobina montada por outro aparelho no meio do caminho: pergunta a que faltou.
         if(r.status===409 && d && d.precisa_fardos && tentativa===0){
@@ -1306,11 +1326,16 @@ function turnoCorte(acao){
         beep(320,0.25); vibrar(200); toast('erro',esc((d&&d.erro)||'Falha'),5000); ok.disabled=false;
         // senha errada: os fardos já digitados ficam guardados em parciais
         if(d&&d.senha_incorreta){ const i=fundo.querySelector('#md-senha'); i.value=''; i.focus(); }
+        // o turno mudou desde que a tela abriu (outro toque/aparelho, ou a rede
+        // caiu DEPOIS de o servidor gravar): fecha e recarrega, senão todo
+        // toque novo leva outro 409 (revisor de 50d84f6)
+        if(d&&d.turno_mudou){ fim(); atualizarTudo(); }
         return;
       }
       beep(1050,0.14); vibrar([60,50,60]);
       const txtF=(d.parciais||[]).map(x=>' · '+x.sacoleira+' '+qtdBob(x,x.pacotes)).join('');
-      toast('ok', (iniciar?('✓ '+esc(lb(turno))+' iniciado · '+maqs.join(' e ')):'✓ Turno encerrado · '+maqs.join(' e '))+txtF,4000);
+      toast('ok', (iniciar?('✓ '+esc(lb(turno))+' iniciado · '+maqs.join(' e ')):'✓ Turno encerrado · '+maqs.join(' e ')
+        +(d.iniciado?' · ✓ '+esc(lb(d.iniciado.turno))+' iniciado':''))+txtF,4000);
       fim(); atualizarTudo();
       // Encerrar ou trocar fecha um turno: mostra o resumo dele (01/10/2026, Gustavo).
       if(!iniciar || (d.encerrados||[]).length) mostrarResumoTurno();
