@@ -262,7 +262,7 @@ function listaNova(velho, novo, pd) {
   // let, var ou class na coluna 0); senão a carga quebra e um teste com
   // try { require } engoliria o erro (2º passe do revisor)
   if (b.tipo === 'exports') {
-    const declarado = n => new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*${n.replace(/\$/g, '\\$')}\\s*\\(|(?:const|let|var|class)\\s+${n.replace(/\$/g, '\\$')}\\b)`, 'm').test(novo);
+    const declarado = n => new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*${n.replace(/\$/g, '\\$')}\\s*\\(|(?:const|let|var|class)\\s+${n.replace(/\$/g, '\\$')}(?![\\w$]))`, 'm').test(novo);
     if (!novos.every(declarado)) return null;
   }
   return novos;

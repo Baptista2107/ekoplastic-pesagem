@@ -312,6 +312,26 @@ ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, nvoa }
   const t = ["var s = 'abc\\", "// isto é texto da string'; topo();", ""].join('\n');
   ok(M.linhasDeCodigo(t, 2, 1).length === 1, 'B: linha depois de "\\" no fim (fora do pedaço) conta como código', M.linhasDeCodigo(t, 2, 1));
 }
+// 3º passe do revisor (f6d168d): "$" não é letra para \b
+ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, nova };") + 'const nova$x = 1;\n', pd([10, 1], [10, 1])) === null,
+   'A: "nova$x" declarado não conta como "nova" declarado');
+// casos LEGÍTIMOS em arquivos reais seguem isentos (se a prova de posição ou o
+// modo estrito passarem a recusar o comum, o ganho some calado)
+for (const [arq, depoisDe] of [['lib/bobinas.js', /^}$/m], ['lib/turno-corte-hora.js', /^'use strict';?$/m]]) {
+  const real = fs.readFileSync(path.join(__dirname, '..', arq), 'utf8');
+  const m = depoisDe.exec(real);
+  const linha = real.slice(0, m.index).split('\n').length;          // linha do "}" / 'use strict'
+  const ls = real.split('\n');
+  const novo = [...ls.slice(0, linha), 'function novaFumaca(x) {', '  return x;', '}', ...ls.slice(linha)].join('\n');
+  ok(igual(M.funcaoNova(real, novo, pd([linha, 0], [linha + 1, 3])) || [], ['novaFumaca']),
+     `fumaça: função nova num arquivo real (${arq}) continua isenta`);
+}
+{
+  const SB = "#!/usr/bin/env node\nfunction f() { return 1; }\n";
+  ok(igual(M.funcaoNova(SB, SB + 'function nova() {}\n', pd([2, 0], [3, 1])) || [], ['nova']), 'shebang: função nova no fim continua isenta');
+  const CR = "function f() {\r\n  return 1;\r\n}\r\n";
+  ok(igual(M.funcaoNova(CR, CR + 'function nova() {}\r\n', pd([3, 0], [4, 1])) || [], ['nova']), 'CRLF: função nova no fim continua isenta');
+}
 // B: linha com crase não é comentário (fecha template e roda código no topo)
 {
   const t1 = ["function nova() { return `", "// x`; } globalThis.EFEITO = 1;", ""].join('\n');
