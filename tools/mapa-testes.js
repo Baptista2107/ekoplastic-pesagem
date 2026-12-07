@@ -40,6 +40,7 @@
 // ════════════════════════════════════════════════════════════════════
 'use strict';
 const { execFileSync } = require('node:child_process');
+const vm   = require('node:vm');
 const fs   = require('node:fs');
 const os   = require('node:os');
 const path = require('node:path');
@@ -148,13 +149,19 @@ const usaNome = (texto, nome) =>
   new RegExp(`(?<![\\w$])${nome.replace(/\$/g, '\\$')}(?![\\w$])`).test(texto);
 
 // Linhas de CÓDIGO (sem branco nem comentário inteiro) de um trecho: [[ini, fim)]
+// A leitura é por linha e não entende string/template: linha com crase (ou
+// depois de linha terminada em "\") é SEMPRE código e não liga nem segura o
+// "bloco" — "// x`; } topo();" fecha um template e roda no topo (revisor de ab01092).
 function linhasDeCodigo(texto, inicio, qtd) {
   const r = [];
-  let bloco = false;
+  let bloco = false, anterior = '';
   const lin = trechos(texto, inicio, qtd);
   for (const [a, b] of lin) {
     const t = texto.slice(a, b);
+    const suspeita = t.includes('`') || /\\$/.test(anterior);
+    anterior = t;
     if (!t) continue;                                   // linha em branco
+    if (suspeita) { bloco = false; r.push([a, b]); continue; }
     if (bloco) { if (t.includes('*/')) { bloco = false; if (!t.endsWith('*/')) r.push([a, b]); } continue; }
     if (t.startsWith('//')) continue;
     if (t.startsWith('/*')) {
@@ -166,17 +173,42 @@ function linhasDeCodigo(texto, inicio, qtd) {
   return r;
 }
 
+// Linha que começa uma declaração de função na coluna 0 (o nome vem no grupo 1).
+const RE_DECL_FUNCAO = new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`);
+const PARAMS_CJS = ['exports', 'require', 'module', '__filename', '__dirname'];
+// O pedaço inserido está em posição de COMANDO? Com ";" logo antes e logo
+// depois, o módulo continua compilando só se ele não estava no meio de uma
+// expressão (argumento de chamada, item de array — revisor de ab01092).
+function emPosicaoDeComando(novo, pd) {
+  const ls = novo.split('\n');
+  const i = pd.novo[0] - 1, n = pd.novo[1];
+  const comPontos = [...ls.slice(0, i), ';', ...ls.slice(i, i + n), ';', ...ls.slice(i + n)].join('\n');
+  try { vm.compileFunction(comPontos, PARAMS_CJS); return true; } catch (e) { return false; }
+}
+// Linha da diretiva 'use strict' no começo do arquivo (0 = não tem).
+function linhaUseStrict(texto) {
+  const ls = texto.split('\n');
+  for (let i = 0; i < ls.length; i++) {
+    const t = ls[i].trim();
+    if (!t || t.startsWith('//')) continue;
+    return /^['"]use strict['"]\s*;?$/.test(t) ? i + 1 : 0;
+  }
+  return 0;
+}
 // Funções novas inseridas no topo: devolve os nomes, ou null se não é o caso.
 function funcaoNova(velho, novo, pd) {
   if (pd.velho[1] !== 0 || pd.novo[1] === 0) return null;
-  const linhas = linhasDe(novo, pd.novo[0], pd.novo[1]);
+  // antes do 'use strict' a diretiva deixa de valer para o arquivo inteiro
+  const us = linhaUseStrict(velho);
+  if (us && pd.velho[0] < us) return null;
   const nomes = [];
-  for (const l of linhas) {
-    const m = l.match(new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`));
+  for (const l of linhasDe(novo, pd.novo[0], pd.novo[1])) {
+    const m = l.match(RE_DECL_FUNCAO);
     if (m) nomes.push(m[1]);
   }
   if (!nomes.length || new Set(nomes).size !== nomes.length) return null;
   if (nomes.some(n => usaNome(velho, n))) return null;
+  if (!emPosicaoDeComando(novo, pd)) return null;
   return nomes;
 }
 
@@ -445,23 +477,23 @@ function escolherNucleo({ mapa, mudancas, textoVelho, textoNovo, testesTopo }) {
       } else {
         let texto;
         try { texto = semBOM(textoVelho(p)); } catch (e) { return TUDO(`não li ${p} na versão do mapa`); }
-        let textoN;                                        // versão que sobe, lida só se precisar
-        const lerNovo = () => {
-          if (textoN === undefined) { try { textoN = semBOM(textoNovo(p)); } catch (e) { textoN = null; } }
-          return textoN;
-        };
+        // versão que sobe (null = sem textoNovo ou ilegível → regra antiga)
+        let textoN = null;
+        if (textoNovo) { try { textoN = semBOM(textoNovo(p)); } catch (e) { textoN = null; } }
         const vistos = new Set();
         let isentos = 0;
         for (const pd of m.pedacos) {
           // opção A: o pedaço inteiro está no topo e só declara nome novo
-          if (textoNovo && trechos(texto, pd.velho[0], pd.velho[1])
-                .every(([ini, fim]) => maisInterna(arq.funcs, arq.topo, ini, fim) < 0) && lerNovo() !== null) {
+          if (textoN !== null && trechos(texto, pd.velho[0], pd.velho[1])
+                .every(([ini, fim]) => maisInterna(arq.funcs, arq.topo, ini, fim) < 0)) {
             const fn = funcaoNova(texto, textoN, pd);
-            const ls = fn ? null : listaNova(texto, textoN, pd);
-            if (fn || ls) {
+            const lista = fn ? null : listaNova(texto, textoN, pd);
+            if (fn || lista) {
               isentos++;
-              declaracoes.push(`${p}: ${fn ? 'função nova' : 'nome novo na lista'} ${(fn || ls).join(', ')}`);
-              if (fn) conferir.push({ p, novo: pd.novo, declaracao: true });
+              declaracoes.push(`${p}: ${fn ? 'função nova' : 'nome novo na lista'} ${(fn || lista).join(', ')}`);
+              // função: cada linha executada; lista: a rodada tem de CARREGAR o
+              // arquivo (nome que não existe quebra a carga — revisor de ab01092)
+              conferir.push(fn ? { p, novo: pd.novo, declaracao: true } : { p, carregado: true });
               continue;
             }
           }
@@ -469,8 +501,8 @@ function escolherNucleo({ mapa, mudancas, textoVelho, textoNovo, testesTopo }) {
           // função declarada no topo com nome que JÁ existe no arquivo (a última
           // vence: muda quem chama a antiga) → todos que carregam, mesmo num
           // pedaço que começou dentro de outra função
-          if (textoNovo && lerNovo() !== null) {
-            const decl = ls => ls.map(l => (l.match(new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`)) || [])[1]).filter(Boolean);
+          if (textoN !== null) {
+            const decl = linhas => linhas.map(l => (l.match(RE_DECL_FUNCAO) || [])[1]).filter(Boolean);
             const antes = new Set(decl(linhasDe(texto, pd.velho[0], pd.velho[1])));
             const rep = decl(linhasDe(textoN, pd.novo[0], pd.novo[1])).filter(n => !antes.has(n) && usaNome(texto, n));
             if (rep.length) {
@@ -637,6 +669,7 @@ function conferir(raiz, plano, digests) {
   for (const c of plano.conferir || []) {
     const a = porArq[c.p];
     if (!a) return { ok: false, motivo: `${c.p} nem foi carregado pelos testes escolhidos` };
+    if (c.carregado) continue;                      // nome novo na lista: carregar já prova
     let texto;
     try { texto = semBOM(fs.readFileSync(path.join(raiz, c.p), 'utf8')); } catch (e) { return { ok: false, motivo: `não li ${c.p}` }; }
     const funcs = [...a.keys()].map(k => k.split(':').map(Number));

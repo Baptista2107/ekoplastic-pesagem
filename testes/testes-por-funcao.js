@@ -249,6 +249,42 @@ ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js']), 'pedaço misto (f + função 
 r = escN(mud(pd([3, 1], [3, 6])), A_REPETIDA);
 ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']),
    'pedaço misto que declara função com nome que JÁ existe (g) → os 4 que carregam', r);
+// revisor de ab01092 (07/12)
+// A: nome novo só no module.exports (digitado errado, ou a função ficou fora do commit) → a
+//    rodada tem de CARREGAR o arquivo; o lib/b.js mudado sozinho não basta
+{
+  const mapaAB = mapaBase();
+  mapaAB.arquivos['lib/b.js'] = { blob: null, topo: 0, funcs: [[0, 40], [0, 30]], exec: [[9], [9]], carregado: [9] };
+  const textoB = 'function fb() { return 1; }\nmodule.exports = { fb };\n';
+  const r2 = M.escolherNucleo({ mapa: mapaAB, testesTopo: todos,
+    mudancas: [{ p: 'lib/a.js', status: 'M', pedacos: [pd([10, 1], [10, 1])] },
+               { p: 'lib/b.js', status: 'M', pedacos: [pd([1, 1], [1, 1])] }],
+    textoVelho: p => p === 'lib/b.js' ? textoB : A_JS,
+    textoNovo: p => p === 'lib/b.js' ? textoB.replace('return 1', 'return 2') : A_JS.replace(EXP_V, "module.exports = { f, g, morta, nvoa };") });
+  ok(!r2.tudo && r2.conferir.some(c => c.p === 'lib/a.js' && c.carregado),
+     'A: nome novo só no exports + outra mudança em lib/b.js → a conferência exige que a rodada CARREGUE lib/a.js', r2);
+}
+// C: function na coluna 0 como ARGUMENTO de uma chamada no topo não é declaração
+const REG_V = ["registrar(", "  f,", ");", "function f() { return 1; }", ""].join('\n');
+const REG_N = REG_V.replace('  f,\n', '  f,\nfunction bloqueia(req) {\n  return 0;\n}\n');
+ok(M.funcaoNova(REG_V, REG_N, pd([2, 0], [3, 3])) === null, 'C: function na coluna 0 dentro de registrar( … ) (argumento) → não é declaração nova');
+// D: função inserida ANTES do 'use strict' desliga o modo estrito do arquivo
+const STR_V = ["'use strict';", "function f(o) { o.x = 1; }", ""].join('\n');
+const STR_N = "function nova() {}\n" + STR_V;
+ok(M.funcaoNova(STR_V, STR_N, pd([0, 0], [1, 1])) === null, "D: inserção antes do 'use strict' → não é declaração nova");
+ok(igual(M.funcaoNova(STR_V, STR_V.replace("'use strict';\n", "'use strict';\nfunction nova() {}\n"), pd([1, 0], [2, 1])) || [], ['nova']),
+   "D: depois do 'use strict' continua valendo");
+// B: linha com crase não é comentário (fecha template e roda código no topo)
+{
+  const t1 = ["function nova() { return `", "// x`; } globalThis.EFEITO = 1;", ""].join('\n');
+  ok(M.linhasDeCodigo(t1, 1, 2).length === 2, 'B: "// x`; } código" depois de um template aberto conta como código', M.linhasDeCodigo(t1, 1, 2));
+  const t2 = ["function nova() { return `", "/* estilo", "`; } topo();", ""].join('\n');
+  const l3 = t2.indexOf('`; } topo();');
+  ok(M.linhasDeCodigo(t2, 1, 3).some(([a, b]) => a === l3 && b === l3 + '`; } topo();'.length),
+     'B: "/*" dentro de template não engole o "`; } topo();" seguinte (essa linha conta como código)', M.linhasDeCodigo(t2, 1, 3));
+  const t3 = ["// comentário de verdade", "/* bloco", "   de verdade */", "function x() {}", ""].join('\n');
+  ok(M.linhasDeCodigo(t3, 1, 4).length === 1, 'B: comentário de verdade (// e /* */ em várias linhas) segue pulado', M.linhasDeCodigo(t3, 1, 4));
+}
 ok(M.funcaoNova(A_JS, A_NOVO, pd([4, 1], [5, 4])) === null, 'funcaoNova: só inserção pura (trocou linha velha → não)');
 ok(igual(M.funcaoNova(A_JS, A_NOVO, P_NOVA) || [], ['nova']), 'funcaoNova: acha o nome da função nova');
 
@@ -290,6 +326,11 @@ ok(!c.ok, 'arquivo nem carregado pela rodada → suíte inteira', c);
     [{ arquivos: { 'lib/a.js': (() => { const ls = A_NOVO.split('\n'); const p0 = l => ls.slice(0, l - 1).reduce((s, x) => s + x.length + 1, 0);
       return [[0, A_NOVO.length, 1], [p0(2), p0(5) - 1, 1], [p0(6), p0(9) - 1, 1]]; })() } }]);
   ok(c.ok, 'pedaço misto: o comentário entre f e a função nova não conta como código no topo', c);
+  // nome novo na lista (A, revisor de ab01092): basta a rodada CARREGAR o arquivo
+  c = M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', carregado: true }] }, [{ arquivos: {} }]);
+  ok(!c.ok && /nem foi carregado/.test(c.motivo), 'nome novo na lista e a rodada NÃO carregou o arquivo → suíte inteira', c);
+  c = M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', carregado: true }] }, [{ arquivos: { 'lib/a.js': [[0, A_NOVO.length, 1]] } }]);
+  ok(c.ok, 'nome novo na lista e a rodada carregou o arquivo → passa', c);
 }
 fs.rmSync(tmpConf, { recursive: true, force: true });
 
