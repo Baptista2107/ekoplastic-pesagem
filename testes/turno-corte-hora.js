@@ -100,6 +100,17 @@ function regraPura() {
   ok(avisariam.length === 0, `os ${reais.length} encerramentos normais medidos não veem o aviso`, avisariam);
   ok(H.turnoCorteAtrasado({ turno: 'EXTRA', inicio: L('2026-11-11T18:11:47') }, L('2026-11-11T22:21:49')) !== null,
      'o EXTRA de 11/11 encerrado às 22:21 (o mais atrasado medido) veria o aviso');
+
+  // Encerrar e já iniciar o próximo (07/12/2026): sugestão pela hora local
+  const sug = s => H.proximoTurnoSugerido(new Date(L(s)));
+  ok(sug('2026-12-07T05:56:58') === 'A' && sug('2026-12-07T06:04:18') === 'A' && sug('2026-12-07T09:59:00') === 'A',
+     'fim do C (05:56, 06:04, até 09:59) → sugere A');
+  ok(sug('2026-12-07T21:59:33') === 'C' && sug('2026-12-07T22:21:49') === 'C' && sug('2026-12-07T23:59:00') === 'C',
+     'fim do EXTRA (21:59, 22:21, até 23:59) → sugere C');
+  ok(sug('2026-12-07T17:54:50') === null && sug('2026-12-11T16:01:19') === null && sug('2026-12-07T20:59:00') === null,
+     'fim do A (17:54, sexta 16:01, até 20:59) → null: o supervisor escolhe EXTRA ou C');
+  ok(sug('2026-12-07T12:00:00') === '' && sug('2026-12-07T02:00:00') === '' && sug('2026-12-07T04:59:00') === '',
+     'fora da hora de troca (12:00, 02:00, 04:59) → nenhum');
 }
 
 function texto() {
@@ -182,6 +193,46 @@ async function noServidor() {
     ok(r.status === 200, 'encerrar o C da P1 (sem bobina montada)', r.body);
     r = await req('GET', '/bobinas/turno-corte');
     ok(r.body.sacoleiras.find(s => s.sacoleira === 'P1').turno === null, 'depois de encerrar: P1 sem turno, sem aviso');
+
+    // ── 2b. encerrar e JÁ iniciar o próximo (07/12/2026) ──
+    console.log('\n— 2b. encerrar e já iniciar o próximo —');
+    ok('proximo_sugerido' in r.body && [null, '', 'A', 'C'].includes(r.body.proximo_sugerido),
+       'GET /bobinas/turno-corte manda proximo_sugerido', r.body.proximo_sugerido);
+    const abertosP2 = () => comBanco(db => db.prepare(`SELECT * FROM turnos_corte WHERE maquina = 'P2' AND fim IS NULL`).all());
+    const nP2 = () => comBanco(db => db.prepare(`SELECT COUNT(*) n FROM turnos_corte WHERE maquina = 'P2'`).get().n);
+    let aberto = abertosP2()[0];
+    const base = { senha: SENHA, maquinas: ['P2'], operador: 'SUP' };
+    r = await req('POST', '/bobinas/turno-corte/encerrar', { ...base, proximo: 'X', turnos_ids: [aberto.id] });
+    ok(r.status === 400 && abertosP2().length === 1 && abertosP2()[0].id === aberto.id, 'próximo inválido → 400 e nada muda', r.body);
+    r = await req('POST', '/bobinas/turno-corte/encerrar', { ...base, proximo: 'C' });
+    ok(r.status === 409 && r.body.turno_mudou && abertosP2()[0].id === aberto.id,
+       'próximo sem dizer quais turnos a tela viu → 409 e nada muda', r.body);
+    r = await req('POST', '/bobinas/turno-corte/encerrar', { ...base, senha: '9999', proximo: 'C', turnos_ids: [aberto.id] });
+    ok(r.status === 401 && abertosP2()[0].id === aberto.id, 'senha errada com próximo → 401 e nada muda', r.body);
+    const n0 = nP2();
+    const pedido = { ...base, proximo: 'C', turnos_ids: [aberto.id] };
+    r = await req('POST', '/bobinas/turno-corte/encerrar', pedido);
+    const velho = comBanco(db => db.prepare(`SELECT * FROM turnos_corte WHERE id = ?`).get(aberto.id));
+    let novos = abertosP2();
+    ok(r.status === 200 && r.body.iniciado && r.body.iniciado.turno === 'C' && r.body.iniciado.maquinas.join() === 'P2',
+       'encerrar com próximo C → 200 e a resposta diz o que iniciou', r.body);
+    ok(novos.length === 1 && novos[0].turno === 'C' && novos[0].inicio === velho.fim && velho.fim_motivo === 'encerrado'
+       && novos[0].aberto_por === 'SUP' && nP2() === n0 + 1,
+       'o turno velho fecha e o C abre com a MESMA hora (sem vão), um turno a mais só', { velho, novos });
+    r = await req('POST', '/bobinas/turno-corte/encerrar', pedido);
+    ok(r.status === 409 && r.body.turno_mudou && abertosP2().length === 1 && abertosP2()[0].id === novos[0].id && nP2() === n0 + 1,
+       'o MESMO pedido de novo (toque duplo) → 409, não fecha o C que acabou de abrir', r.body);
+    // dois iguais AO MESMO TEMPO
+    aberto = abertosP2()[0];
+    const doisJuntos = { ...base, proximo: 'A', turnos_ids: [aberto.id] };
+    const [a1, a2] = await Promise.all([req('POST', '/bobinas/turno-corte/encerrar', doisJuntos),
+                                        req('POST', '/bobinas/turno-corte/encerrar', doisJuntos)]);
+    novos = abertosP2();
+    ok([a1.status, a2.status].sort().join() === '200,409' && novos.length === 1 && novos[0].turno === 'A' && nP2() === n0 + 2,
+       'dois pedidos iguais ao mesmo tempo → um 200 e um 409; um turno A aberto só', [a1.status, a2.status, novos]);
+    // sem próximo: como antes (fica fora de turno)
+    r = await req('POST', '/bobinas/turno-corte/encerrar', { ...base, proximo: '', turnos_ids: [novos[0].id] });
+    ok(r.status === 200 && !r.body.iniciado && abertosP2().length === 0, 'próximo "Nenhum" → só encerra, P2 fora de turno', r.body);
   } finally {
     try { servidor && servidor.kill('SIGKILL'); } catch (e) {}
     await sleep(700);
@@ -200,6 +251,15 @@ function naTela() {
   ok(/\(atraso\?' atrasado':''\)/.test(html) && /\.tc\.atrasado\{[^}]*animation:tc-pisca/.test(html), 'card do turno fica vermelho piscando');
   ok(/ENCERRE O TURNO/.test(html), 'card diz ENCERRE O TURNO');
   ok(/\(atrasoBip\?'<div class="l-atraso">/.test(html), 'a bipagem mostra o aviso antes de escolher a sacoleira');
+  // encerrar e já iniciar o próximo (07/12/2026)
+  ok(/JÁ INICIAR O PRÓXIMO TURNO/.test(html) && /id="md-proximo"/.test(html) && /data-p="">Nenhum</.test(html),
+     'o Encerrar mostra "JÁ INICIAR O PRÓXIMO TURNO" com os turnos e "Nenhum"');
+  ok(/TC\.proximo_sugerido/.test(html) && /Toque no próximo turno \(ou Nenhum\)/.test(html),
+     'a sugestão vem do servidor; sem sugestão, o supervisor tem de tocar');
+  ok(/proximo:proximo\|\|'', turnos_ids:turnosVistos/.test(html), 'o pedido leva o próximo e os turnos que a tela viu abertos');
+  const corpoEncerrar = html.slice(html.indexOf('function turnoCorte('), html.indexOf('async function mostrarResumoTurno('));
+  ok(corpoEncerrar.length > 100 && !/\{\s*\.\.\.|,\s*\.\.\.\(/.test(corpoEncerrar),
+     'sem "..." em objeto no turnoCorte (Chrome do TC60 não conferido)');
 }
 
 (async () => {
