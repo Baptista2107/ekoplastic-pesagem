@@ -309,3 +309,54 @@ Ficou como estava, sem bloquear:
   arquivo inteiro já roda todos os que carregam o arquivo.
 - O medidor e a escolha não rodam no Mini PC (Windows): `RODAR-TESTES.bat` e
   `ENVIAR-ATUALIZACAO.bat` seguem com a suíte inteira, sem medidor.
+
+## Revisto em 2026-12-07: opção A ligada (declaração nova no topo)
+
+**Decisão do Gustavo (07/12):** "segue com A então, mas B parece mais completo,
+tô errado?" Ele não estava errado: a B é mais fina, porque acerta até dentro
+das funções gigantes. Mas dá mais trabalho e tem a pegadinha do `var`/`function`
+dentro de bloco, que vale para a função inteira. Combinado: primeiro a A, medir,
+e partir para a B só se o push continuar lento.
+
+**O que a A faz** (`tools/mapa-testes.js`, `funcaoNova`/`listaNova`/`linhasDeCodigo`).
+Um pedaço do diff que está inteiro no topo do módulo e só DECLARA nome novo não
+manda mais "todos os que carregam o arquivo". Quem passou a chamar o nome novo
+também mudou e é escolhido pela própria mudança. Conta como declaração nova:
+- função nova inserida no topo, com `function nome(` na coluna 0. Tem de ser
+  inserção pura: o diff não pode trocar nenhuma linha velha;
+- nome acrescentado na lista do `module.exports = { a, b }` ou do
+  `const { a, b } = require('x')`, em uma ou várias linhas.
+
+**As travas** (cada uma tem teste que fica vermelho sem ela; 5 mutações conferidas):
+- Nome novo que já aparece no arquivo volta a ser topo, como antes. Isso cobre a
+  declaração repetida (a última vence e muda quem chamava a antiga) e a sombra
+  de um nome que já era usado. Vale para todo pedaço, inclusive o pedaço misto
+  em que o git junta "linha mexida de f" com "função nova logo abaixo". Esse
+  caso apareceu no teste de ponta a ponta com o V8 de verdade.
+- Na lista, o comando inteiro, velho e novo, tem de ser só
+  `module.exports = {…}` ou `const {…} = require(…)`, com o mesmo módulo, só
+  com nomes, sem nenhum tirado. Array, objeto com valor, comentário ou troca de
+  módulo voltam a ser topo.
+- Função nova vai para a conferência: depois da rodada, cada linha de código do
+  trecho novo tem de estar dentro de uma função que a rodada executou. Uma
+  constante ou uma chamada no topo junto da função, ou uma função que ninguém
+  chamou, levam à suíte inteira.
+- Se só houver declaração nova, sem mudança em quem a usa, roda a suíte inteira.
+- A conferência agora pula linha em branco e linha só de comentário em todos
+  os trechos, porque elas não têm comportamento. Antes, o comentário acima de
+  uma função nova, dentro de um pedaço misto, pedia a suíte inteira à toa.
+
+**O que fica de fora da A:** função nova como `const x = () => {}` (a linha
+`const x =` está fora da função), `async function` (o V8 pode começar a função
+no `function`; se começar, a conferência manda a suíte inteira, o que é o lado
+seguro), `class`, e exportar um nome que já existia no arquivo (tornar pública
+uma função que era privada). Tudo isso continua como topo.
+
+**Medido (07/12):** o ef1b753 (função nova `txtQtd` e export em `lib/bobinas.js`,
+import em `rotas/bobinas.js`), com um mapa feito no commit pai por uma suíte
+medida numa cópia à parte, e `simular`:
+- regra antiga: suíte INTEIRA (a área pegava 45 de 58 > 60%), ~253 s de teste;
+- regra nova: ÁREA 20 de 58, ~83 s. Motivos: `txtQtd` como função nova e
+  nome novo nas duas listas, mais o trecho de `rotas/bobinas.js:25` e o html.
+O que sobra dos 20 é a linha 25 do roteador `rotasBobinas` (1.076 linhas, uma
+função só): é o caso que a opção B resolveria. Ainda não pedida.

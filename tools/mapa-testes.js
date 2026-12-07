@@ -126,6 +126,109 @@ function maisInterna(funcs, topo, ini, fim) {
   return melhor;
 }
 
+// ── DECLARAÇÃO NOVA NO TOPO (opção A, Gustavo 07/12/2026) ───────────
+// Função nova declarada no topo, ou nome novo na lista do module.exports ou
+// do `const {…} = require(…)`, não manda "todos que carregam o arquivo":
+// quem chama a função nova também mudou e é escolhido pela própria mudança.
+// As travas que seguram a regra:
+//   - nome novo que já aparece no arquivo (declaração repetida, sombra de
+//     nome usado) → volta a ser topo;
+//   - função nova: só inserção pura (o diff não troca linha velha); a
+//     conferência depois da rodada exige que CADA linha de código do trecho
+//     novo caia dentro de função que a rodada executou (constante no topo,
+//     chamada no topo, função que ninguém chamou → suíte inteira);
+//   - lista de nomes: o comando inteiro (velho e novo) tem de ser SÓ
+//     `module.exports = { a, b }` ou `const { a, b } = require('x')` com o
+//     mesmo módulo; a única diferença é nome acrescentado (array, objeto com
+//     valor, comentário → topo);
+//   - nada escolhido além das declarações novas → suíte inteira.
+const IDENT = '[A-Za-z_$][\\w$]*';
+const linhasDe = (t, ini, qtd) => t.split('\n').slice(ini - 1, ini - 1 + qtd);
+const usaNome = (texto, nome) =>
+  new RegExp(`(?<![\\w$])${nome.replace(/\$/g, '\\$')}(?![\\w$])`).test(texto);
+
+// Linhas de CÓDIGO (sem branco nem comentário inteiro) de um trecho: [[ini, fim)]
+function linhasDeCodigo(texto, inicio, qtd) {
+  const r = [];
+  let bloco = false;
+  const lin = trechos(texto, inicio, qtd);
+  for (const [a, b] of lin) {
+    const t = texto.slice(a, b);
+    if (!t) continue;                                   // linha em branco
+    if (bloco) { if (t.includes('*/')) { bloco = false; if (!t.endsWith('*/')) r.push([a, b]); } continue; }
+    if (t.startsWith('//')) continue;
+    if (t.startsWith('/*')) {
+      if (!t.includes('*/', 2)) { bloco = true; continue; }
+      if (t.endsWith('*/') && t.indexOf('*/', 2) === t.length - 2) continue;
+    }
+    r.push([a, b]);
+  }
+  return r;
+}
+
+// Funções novas inseridas no topo: devolve os nomes, ou null se não é o caso.
+function funcaoNova(velho, novo, pd) {
+  if (pd.velho[1] !== 0 || pd.novo[1] === 0) return null;
+  const linhas = linhasDe(novo, pd.novo[0], pd.novo[1]);
+  const nomes = [];
+  for (const l of linhas) {
+    const m = l.match(new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`));
+    if (m) nomes.push(m[1]);
+  }
+  if (!nomes.length || new Set(nomes).size !== nomes.length) return null;
+  if (nomes.some(n => usaNome(velho, n))) return null;
+  return nomes;
+}
+
+// Nome acrescentado na lista do module.exports / const {…} = require(…).
+const RE_EXPORTS = new RegExp(`^module\\.exports\\s*=\\s*\\{([\\s\\w$,]*)\\}\\s*;?$`);
+const RE_REQUIRE = new RegExp(`^(?:const|let|var)\\s*\\{([\\s\\w$,]*)\\}\\s*=\\s*require\\(\\s*('[^'\\n]+'|"[^"\\n]+")\\s*\\)\\s*;?$`);
+function nomesDaLista(s) {
+  let m = s.match(RE_EXPORTS);
+  if (m) return { tipo: 'exports', nomes: m[1].split(',').map(x => x.trim()) };
+  m = s.match(RE_REQUIRE);
+  if (m) return { tipo: `require ${m[2]}`, nomes: m[1].split(',').map(x => x.trim()) };
+  return null;
+}
+function nomeNaLista(velho, pd) {
+  const lv = velho.split('\n');
+  const [vi, vq] = pd.velho;
+  // comando que contém o pedaço: começa na linha da coluna 0 acima e vai até
+  // a primeira linha que termina em ";" (no máximo 40 linhas). Inserção pura
+  // (vq 0) é DEPOIS da linha vi.
+  if (vi < 1) return null;
+  let h = vi;
+  while (h > 1 && !/^\S/.test(lv[h - 1])) h--;
+  if (!/^\S/.test(lv[h - 1] || '') || /^[})\]]/.test(lv[h - 1])) return null;
+  let e = h;
+  while (e <= lv.length && !/;\s*$/.test(lv[e - 1]) && e - h < 40) e++;
+  if (e > lv.length || !/;\s*$/.test(lv[e - 1])) return null;
+  const fimPd = vq === 0 ? vi : vi + vq - 1;
+  if (vi < h || fimPd > e || (vq === 0 && vi === e)) return null;   // pedaço dentro do comando
+  return { h, e };
+}
+function listaNova(velho, novo, pd) {
+  const c = nomeNaLista(velho, pd);
+  if (!c) return null;
+  const lv = velho.split('\n');
+  const [vi, vq] = pd.velho;
+  const antes = vq === 0 ? lv.slice(c.h - 1, vi) : lv.slice(c.h - 1, vi - 1);
+  const depois = vq === 0 ? lv.slice(vi, c.e) : lv.slice(vi - 1 + vq, c.e);
+  const sVelho = lv.slice(c.h - 1, c.e).join('\n');
+  const sNovo = [...antes, ...linhasDe(novo, pd.novo[0], pd.novo[1]), ...depois].join('\n');
+  const a = nomesDaLista(sVelho), b = nomesDaLista(sNovo);
+  if (!a || !b || a.tipo !== b.tipo) return null;
+  const limpa = l => l.filter((x, i) => x || i !== l.length - 1);   // vírgula no fim
+  const va = limpa(a.nomes), nb = limpa(b.nomes);
+  const ident = new RegExp(`^${IDENT}$`);
+  if (!va.every(n => ident.test(n)) || !nb.every(n => ident.test(n))) return null;
+  if (new Set(nb).size !== nb.length) return null;
+  if (!va.every(n => nb.includes(n))) return null;           // tirou nome → topo
+  const novos = nb.filter(n => !va.includes(n));
+  if (!novos.length || novos.some(n => usaNome(velho, n))) return null;
+  return novos;
+}
+
 // ── MEDIÇÃO (chamada pelo testes/rodar-todos.js) ───────────────────
 function prepararMedicao(raiz, teste) {
   const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'eko_mapa_'));
@@ -291,12 +394,13 @@ function gravarMapa(pasta, mapa) {
 //   textoVelho(p): texto do arquivo na versão do MAPA
 //   testesTopo: nomes dos arquivos de teste que existem no commit que sobe
 // Devolve { tudo: motivo|null, testes: [...], motivos: [...], conferir: [...] }
-function escolherNucleo({ mapa, mudancas, textoVelho, testesTopo }) {
+function escolherNucleo({ mapa, mudancas, textoVelho, textoNovo, testesTopo }) {
   const nome = i => mapa.lista[i];
   const existe = new Set(testesTopo);
   const escolhidos = new Set();
   const motivos = [];
   const conferir = [];
+  const declaracoes = [];                 // opção A: declarações novas que não escolheram ninguém
   const TUDO = motivo => ({ tudo: motivo, testes: [], motivos, conferir: [] });
   const add = (lista, porque) => {
     const ok = (lista || []).map(nome).filter(t => existe.has(t));
@@ -341,9 +445,40 @@ function escolherNucleo({ mapa, mudancas, textoVelho, testesTopo }) {
       } else {
         let texto;
         try { texto = semBOM(textoVelho(p)); } catch (e) { return TUDO(`não li ${p} na versão do mapa`); }
+        let textoN;                                        // versão que sobe, lida só se precisar
+        const lerNovo = () => {
+          if (textoN === undefined) { try { textoN = semBOM(textoNovo(p)); } catch (e) { textoN = null; } }
+          return textoN;
+        };
         const vistos = new Set();
+        let isentos = 0;
         for (const pd of m.pedacos) {
+          // opção A: o pedaço inteiro está no topo e só declara nome novo
+          if (textoNovo && trechos(texto, pd.velho[0], pd.velho[1])
+                .every(([ini, fim]) => maisInterna(arq.funcs, arq.topo, ini, fim) < 0) && lerNovo() !== null) {
+            const fn = funcaoNova(texto, textoN, pd);
+            const ls = fn ? null : listaNova(texto, textoN, pd);
+            if (fn || ls) {
+              isentos++;
+              declaracoes.push(`${p}: ${fn ? 'função nova' : 'nome novo na lista'} ${(fn || ls).join(', ')}`);
+              if (fn) conferir.push({ p, novo: pd.novo, declaracao: true });
+              continue;
+            }
+          }
           let porFuncao = true;
+          // função declarada no topo com nome que JÁ existe no arquivo (a última
+          // vence: muda quem chama a antiga) → todos que carregam, mesmo num
+          // pedaço que começou dentro de outra função
+          if (textoNovo && lerNovo() !== null) {
+            const decl = ls => ls.map(l => (l.match(new RegExp(`^(?:async\\s+)?function\\s*\\*?\\s*(${IDENT})\\s*\\(`)) || [])[1]).filter(Boolean);
+            const antes = new Set(decl(linhasDe(texto, pd.velho[0], pd.velho[1])));
+            const rep = decl(linhasDe(textoN, pd.novo[0], pd.novo[1])).filter(n => !antes.has(n) && usaNome(texto, n));
+            if (rep.length) {
+              porFuncao = false;
+              const k = `${p}#topo`;
+              if (!vistos.has(k)) { vistos.add(k); nUsos += add(arq.carregado, `${p} (função com nome que já existe: ${rep.join(', ')})`); }
+            }
+          }
           for (const [ini, fim] of trechos(texto, pd.velho[0], pd.velho[1])) {
             const f = maisInterna(arq.funcs, arq.topo, ini, fim);
             const quem = f >= 0 ? arq.exec[f] : [];
@@ -362,6 +497,7 @@ function escolherNucleo({ mapa, mudancas, textoVelho, testesTopo }) {
           }
           if (porFuncao) conferir.push({ p, novo: pd.novo });
         }
+        if (isentos && isentos === m.pedacos.length && !nUsos) continue;   // só declarações novas
       }
       if (!nUsos) return TUDO(`${p}: os testes que o usavam não existem mais`);
       continue;
@@ -375,6 +511,9 @@ function escolherNucleo({ mapa, mudancas, textoVelho, testesTopo }) {
   for (const [t, info] of Object.entries(mapa.testes))
     if (info.incompleto && existe.has(t) && escolhidos.size) escolhidos.add(t);
   const testes = [...escolhidos].sort();
+  if (declaracoes.length && !testes.length)
+    return TUDO(`declaração nova sem mudança em quem a usa (${declaracoes.join('; ')})`);
+  if (declaracoes.length) motivos.push(...declaracoes.map(d => `${d} (quem chama)`));
   if (testes.length > LIMITE_FRACAO * testesTopo.length)
     return TUDO(`a área pega ${testes.length} de ${testesTopo.length} testes (mais de 60%)`);
   return { tudo: null, testes, motivos, conferir };
@@ -480,7 +619,8 @@ function escolher(raiz, { topo, mapa, desde }) {
     }
   }
   const r = escolherNucleo({ mapa, mudancas, testesTopo,
-    textoVelho: p => git(raiz, ['show', `${de}:${p}`]) });
+    textoVelho: p => git(raiz, ['show', `${de}:${p}`]),
+    textoNovo: p => git(raiz, ['show', `${topo}:${p}`]) });
   r.total = testesTopo.length;
   r.segundos = r.testes.reduce((s, t) => s + ((mapa.testes[t] || {}).s || 0), 0);
   return r;
@@ -502,7 +642,12 @@ function conferir(raiz, plano, digests) {
     const funcs = [...a.keys()].map(k => k.split(':').map(Number));
     const exec = [...a.values()];
     const topo = funcs.findIndex(([ini, fim]) => ini === 0 && fim >= texto.length);
-    for (const [ini, fim] of trechos(texto, c.novo[0], c.novo[1])) {
+    // toda linha de CÓDIGO dentro de função executada; branco e comentário
+    // não têm comportamento (07/12: o git junta "f mexida" + "função nova com
+    // comentário em cima" num pedaço só, e o comentário no topo pedia a suíte)
+    const linhas = linhasDeCodigo(texto, c.novo[0], c.novo[1]);
+    if (c.declaracao && !linhas.length) return { ok: false, motivo: `${c.p}: declaração nova sem código` };
+    for (const [ini, fim] of linhas) {
       const f = maisInterna(funcs, topo, ini, fim);
       if (f < 0) return { ok: false, motivo: `${c.p}:${linhaDe(texto, ini)} ficou fora de função` };
       if (!exec[f]) return { ok: false, motivo: `${c.p}:${linhaDe(texto, funcs[f][0])} não foi executada pelos testes escolhidos` };
@@ -513,6 +658,7 @@ function conferir(raiz, plano, digests) {
 
 module.exports = { prepararMedicao, digerir, montarMapa, gravarMapa, versionados, escolherNucleo,
                    escolher, acharMapa, conferir, trechos, maisInterna, ehInfra, ehTeste, foraDaSuite,
+                   linhasDeCodigo, funcaoNova, listaNova,
                    PRAZO_HORAS, LIMITE_FRACAO };
 
 // ── linha de comando ──

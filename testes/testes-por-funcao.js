@@ -179,6 +179,79 @@ console.log('\n[1b] medição: cobertura que não deu para ler');
      'mesmo pid com um arquivo de cobertura bom e outro pela metade → "incompleto"', d.incompleto);
 }
 
+console.log('\n[1b] declaração nova no topo (opção A, Gustavo 07/12)');
+// A_JS com: f chamando uma função NOVA declarada entre f e g, e exportada
+const A_NOVO = [
+  "const X = 1;",                       // 1
+  "function f(n) {",                    // 2
+  "  return nova(n) + X;",              // 3  (era "return n + X;")
+  "}",                                  // 4
+  "// soma zero, de propósito",         // 5  novo
+  "function nova(n) {",                 // 6  novo
+  "  return n;",                        // 7  novo
+  "}",                                  // 8  novo
+  "function g() {",                     // 9
+  "  const h = () => 2;",               // 10
+  "  return h();",                      // 11
+  "}",                                  // 12
+  "function morta() { return 0; }",     // 13
+  "module.exports = { f, g, morta, nova };",  // 14
+  ""].join('\n');
+const escN = (mudancas, novo, velho = A_JS) => M.escolherNucleo({ mapa: mapaBase(), mudancas, testesTopo: todos,
+  textoVelho: () => velho, textoNovo: () => novo });
+const pd = (v, n) => ({ velho: v, novo: n });
+const mud = (...pds) => [{ p: 'lib/a.js', status: 'M', pedacos: pds }];
+// diff -U0 de A_JS → A_NOVO: linha 3 trocada; 4 linhas inseridas depois da 4; linha 10 trocada
+const P_F = pd([3, 1], [3, 1]), P_NOVA = pd([4, 0], [5, 4]), P_EXP = pd([10, 1], [14, 1]);
+r = escN(mud(P_F, P_NOVA, P_EXP), A_NOVO);
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js']),
+   'função nova no topo + nome novo no module.exports + f passa a chamá-la → só quem executa f (t1, t2), não os 4 que carregam', r);
+ok(r.conferir.some(c => c.declaracao && c.novo[0] === 5 && c.novo[1] === 4),
+   '… e a função nova vai para a conferência (tem de ser executada pela rodada)', r.conferir);
+ok(r.motivos.some(m => /função nova nova/.test(m)) && r.motivos.some(m => /nome novo na lista nova/.test(m)),
+   '… e o motivo diz que foi declaração nova', r.motivos);
+r = escN(mud(P_NOVA, P_EXP), A_NOVO.replace('return nova(n) + X;', 'return n + X;'));
+ok(!!r.tudo && /declaração nova sem mudança em quem a usa/.test(r.tudo),
+   'função nova que ninguém passou a chamar (só ela e o export mudaram) → suíte inteira', r);
+const A_REPETIDA = A_NOVO.replace('function nova(n) {', 'function g(n) {').replace(', nova };', ' };');
+r = escN(mud(P_F, P_NOVA), A_REPETIDA);
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']),
+   'função "nova" com nome que JÁ existe (g repetida: a última vence) → topo → os 4 que carregam', r);
+r = escN(mud(P_F, P_NOVA), A_NOVO.replace('function nova(n) {', 'const Y = 2;\nfunction nova(n) {'));
+ok(!r.tudo && r.conferir.some(c => c.declaracao),
+   'constante no topo junto da função nova: a escolha aceita, quem barra é a conferência (abaixo)', r);
+r = escN(mud(pd([1, 1], [1, 1])), A_NOVO.replace('const X = 1;', 'const X = 2;'));
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']), 'constante do topo mudada, com textoNovo → continua topo (os 4)', r);
+// lista de nomes: exports e require
+const EXP_V = "module.exports = { f, g, morta };", EXP_N = "module.exports = { f, g, morta, nova };";
+ok(igual(M.listaNova(A_JS, A_JS.replace(EXP_V, EXP_N), pd([10, 1], [10, 1])) || [], ['nova']), 'listaNova: nome acrescentado no module.exports');
+ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, X };"), pd([10, 1], [10, 1])) === null,
+   'listaNova: exportar nome que já existe no arquivo (X) → não é declaração nova');
+ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g };"), pd([10, 1], [10, 1])) === null,
+   'listaNova: tirar nome da lista → não é declaração nova');
+ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, nova: f };"), pd([10, 1], [10, 1])) === null,
+   'listaNova: chave com valor → não é declaração nova');
+const REQ = ["const { a, b } = require('./x');", "function u() { return a() + b(); }", ""].join('\n');
+ok(igual(M.listaNova(REQ, REQ.replace('{ a, b }', '{ a, b, c }'), pd([1, 1], [1, 1])) || [], ['c']),
+   'listaNova: nome acrescentado no const {…} = require(…)');
+ok(M.listaNova(REQ, REQ.replace("{ a, b } = require('./x')", "{ a, b, c } = require('./y')"), pd([1, 1], [1, 1])) === null,
+   'listaNova: trocou o módulo do require → não é declaração nova');
+const ARR = ["const LISTA = [a, b];", ""].join('\n');
+ok(M.listaNova(ARR, ARR.replace('[a, b]', '[a, b, c]'), pd([1, 1], [1, 1])) === null,
+   'listaNova: nome acrescentado num ARRAY (muda dado) → não é declaração nova');
+const EXP_ML = ["function a() {}", "module.exports = {", "  a,", "  b,", "};", ""].join('\n');
+ok(igual(M.listaNova(EXP_ML, EXP_ML.replace('  b,\n', '  b,\n  c,\n'), pd([4, 0], [5, 1])) || [], ['c']),
+   'listaNova: module.exports em várias linhas, linha nova no meio');
+// pedaço misto (o git junta a linha de f com a função nova): velho [3,1] → novo [3,5]
+const A_MISTO = A_NOVO;   // mesmo texto; só o recorte do diff muda
+r = escN(mud(pd([3, 1], [3, 6]), P_EXP), A_MISTO);
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js']), 'pedaço misto (f + função nova) → quem executa f (t1, t2)', r);
+r = escN(mud(pd([3, 1], [3, 6])), A_REPETIDA);
+ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']),
+   'pedaço misto que declara função com nome que JÁ existe (g) → os 4 que carregam', r);
+ok(M.funcaoNova(A_JS, A_NOVO, pd([4, 1], [5, 4])) === null, 'funcaoNova: só inserção pura (trocou linha velha → não)');
+ok(igual(M.funcaoNova(A_JS, A_NOVO, P_NOVA) || [], ['nova']), 'funcaoNova: acha o nome da função nova');
+
 console.log('\n[2] conferência depois da área');
 const dig = (exec) => [{ arquivos: { 'lib/a.js': funcs.map(([a, b], i) => [a, b, exec.includes(i) ? 1 : 0]) } }];
 const tmpConf = fs.mkdtempSync(path.join(os.tmpdir(), 'eko_conf_'));
@@ -191,6 +264,33 @@ c = M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', novo: [1, 1] }] }, dig([0,
 ok(!c.ok && /fora de função/.test(c.motivo), 'trecho que na versão nova caiu no topo do módulo → suíte inteira', c);
 c = M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', novo: [3, 1] }] }, [{ arquivos: {} }]);
 ok(!c.ok, 'arquivo nem carregado pela rodada → suíte inteira', c);
+{ // declaração nova (opção A): cada linha de código do trecho dentro de função executada
+  const confN = (texto, exec, novo = [5, 4]) => {
+    const ls = texto.split('\n');
+    const p0 = (l, c = 0) => ls.slice(0, l - 1).reduce((s, x) => s + x.length + 1, 0) + c;
+    const fimL = l => p0(l) + ls[l - 1].length;
+    const ini = n => ls.findIndex(l => l.startsWith(`function ${n}`)) + 1;
+    const fim = n => { let i = ini(n); while (ls[i - 1] !== '}' && !ls[i - 1].endsWith('}')) i++; return i; };
+    const fs_ = [[0, texto.length], [p0(ini('f')), fimL(fim('f'))], [p0(ini('nova')), fimL(fim('nova'))]];
+    fs.writeFileSync(path.join(tmpConf, 'lib/a.js'), texto);
+    return M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', novo, declaracao: true }] },
+      [{ arquivos: { 'lib/a.js': fs_.map(([a, b], i) => [a, b, exec.includes(i) ? 1 : 0]) } }]);
+  };
+  c = confN(A_NOVO, [0, 1, 2]);
+  ok(c.ok, 'declaração nova: comentário + função nova executada pela rodada → passa', c);
+  c = confN(A_NOVO, [0, 1]);
+  ok(!c.ok && /não foi executada/.test(c.motivo), 'declaração nova que a rodada NÃO executou → suíte inteira', c);
+  c = confN(A_NOVO.replace('function nova(n) {', 'const Y = 2;\nfunction nova(n) {'), [0, 1, 2], [5, 5]);
+  ok(!c.ok && /fora de função/.test(c.motivo), 'constante no topo junto da função nova → fora de função → suíte inteira', c);
+  c = confN(A_NOVO.replace('// soma zero, de propósito', '/* soma */ nova(1);'), [0, 1, 2]);
+  ok(!c.ok && /fora de função/.test(c.motivo), 'chamada no topo depois de um /* */ na mesma linha → suíte inteira', c);
+  c = confN(A_NOVO, [0, 1, 2], [5, 1]);
+  ok(!c.ok && /sem código/.test(c.motivo), 'trecho de declaração só com comentário → suíte inteira', c);
+  c = M.conferir(tmpConf, { conferir: [{ p: 'lib/a.js', novo: [3, 6] }] },
+    [{ arquivos: { 'lib/a.js': (() => { const ls = A_NOVO.split('\n'); const p0 = l => ls.slice(0, l - 1).reduce((s, x) => s + x.length + 1, 0);
+      return [[0, A_NOVO.length, 1], [p0(2), p0(5) - 1, 1], [p0(6), p0(9) - 1, 1]]; })() } }]);
+  ok(c.ok, 'pedaço misto: o comentário entre f e a função nova não conta como código no topo', c);
+}
 fs.rmSync(tmpConf, { recursive: true, force: true });
 
 // ── Parte 2: de ponta a ponta ───────────────────────────────────────
@@ -304,6 +404,30 @@ try {
   commit('topo');
   x = push();
   ok(x.rc === 0 && /ÁREA: 3 de 5/.test(x.out) && igual(rodaram(), ['t1', 't2', 't3']), 'topo do módulo → os 3 que carregam', x.out);
+
+  // opção A com o V8 de verdade: função nova no topo + f passa a chamá-la
+  // (o git costuma juntar a linha mexida de f e a função nova num pedaço só)
+  const aAntesDaOpcaoA = ler('lib/a.js');
+  mapaNovo();
+  escrever('lib/a.js', ler('lib/a.js')
+    .replace('return n + BASE; // mexido', 'return dobro(n) - n + BASE;')
+    .replace("function g() {", "// função nova, chamada por f\nfunction dobro(n) {\n  return 2 * n;\n}\nfunction g() {")
+    .replace('module.exports = { f, g };', 'module.exports = { f, g, dobro };'));
+  commit('função nova');
+  x = push();
+  ok(x.rc === 0 && /ÁREA: 2 de 5/.test(x.out) && igual(rodaram(), ['t1', 't2']),
+     'função nova no topo + f chamando (V8 real) → só t1 e t2, não os 3 que carregam', x.out);
+  ok(/conferência: os trechos mudados rodaram/.test(x.out), '… e a conferência passou (o V8 viu a função nova executada)', x.out);
+
+  mapaNovo();
+  escrever('lib/a.js', ler('lib/a.js').replace("function g() {", "function triplo(n) {\n  return 3 * n;\n}\nfunction g() {")
+    .replace('return dobro(n) - n + BASE;', 'return dobro(n) - n + BASE; // f mexida, sem chamar triplo'));
+  commit('função nova que ninguém chama');
+  x = push();
+  ok(x.rc === 0 && /a conferência pediu/.test(x.out),
+     'função nova que a rodada não executou (V8 real) → a conferência pede a suíte inteira', x.out);
+  rodaram();
+  escrever('lib/a.js', aAntesDaOpcaoA); commit('volta o lib/a.js de antes da opção A');
 
   mapaNovo();
   escrever('lib/a.js', ler('lib/a.js').replace('return n + BASE; // mexido', 'return n + BASE + 1;'));
