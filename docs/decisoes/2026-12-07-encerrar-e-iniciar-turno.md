@@ -44,6 +44,14 @@ turno aberto. Não deu para dizer quantos pacotes caíram no vão: o contador
   servidor responde 409 sem mexer em nada. O teste cobre o pedido repetido em
   sequência e dois iguais ao mesmo tempo: um 200, um 409 e um turno aberto só.
 - O pedido sem `proximo` (tela antiga, outro aparelho) funciona como antes.
+- O "Nenhum" da tela nova também manda `turnos_ids` e passa pela mesma trava.
+  O revisor achou o caso: uma tela velha fechava o Extra que outro aparelho
+  tinha acabado de abrir e gravava a parte de fardos de novo.
+- A tela relê o turno ao abrir o Encerrar, para a sugestão não ficar velha com
+  a tela apagada. Se vier o 409 (o turno mudou), ela fecha e recarrega o card.
+- O turno fechado com o próximo aberto junto grava o motivo "troca", igual ao
+  "Iniciar por cima". O painel da VPS escreve "na troca de turno". Com "Nenhum"
+  continua "encerrado".
 
 ## Testes
 
@@ -63,3 +71,9 @@ turno aberto. Não deu para dizer quantos pacotes caíram no vão: o contador
 - Sexta-feira o A encerra entre 16:01 e 16:55 e às vezes não há turno depois.
   Nessa hora nada vem marcado e o supervisor escolhe "Nenhum".
 - Falta o "pode ativar" do Gustavo para ir ao main e ao Mini PC.
+- Ficou como já era antes: o "Iniciar" por cima de um turno aberto não tem a
+  trava de repetição. A tela só oferece Iniciar onde não há turno, então só
+  acontece se o mesmo pedido for reenviado.
+- Sem teste: dois toques no botão do card enquanto a leitura do turno ainda não
+  voltou (a guarda existe, conferida pelo revisor lendo o código), e Wi-Fi
+  travado nessa leitura. Nesse caso o botão parece morto até a resposta chegar.
