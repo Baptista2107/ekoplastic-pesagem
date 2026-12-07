@@ -1233,7 +1233,12 @@ async function carregarTurnoCorte(){
 function avisoTurnoAtrasado(so){
   try{ return window.textoTurnoAtrasado ? window.textoTurnoAtrasado(TC, esc, so) : ''; }catch(e){ return ''; }
 }
-function turnoCorte(acao){
+async function turnoCorte(acao){
+  // relê o turno ANTES de montar a tela: a sugestão do próximo e os turnos
+  // abertos podem ter mudado com a tela apagada (o card só se atualiza de
+  // 60 em 60 s com a tela acesa — revisor de 50d84f6)
+  await carregarTurnoCorte();
+  if(document.getElementById('md-ok')) return;          // toque duplo no botão do card
   const iniciar=acao==='iniciar';
   const abertas=TC.sacoleiras.filter(s=>s.turno).map(s=>s.sacoleira);
   // 01/10/2026 (Gustavo): turno sempre nas DUAS sacoleiras — sem escolher máquina.
@@ -1321,6 +1326,10 @@ function turnoCorte(acao){
         beep(320,0.25); vibrar(200); toast('erro',esc((d&&d.erro)||'Falha'),5000); ok.disabled=false;
         // senha errada: os fardos já digitados ficam guardados em parciais
         if(d&&d.senha_incorreta){ const i=fundo.querySelector('#md-senha'); i.value=''; i.focus(); }
+        // o turno mudou desde que a tela abriu (outro toque/aparelho, ou a rede
+        // caiu DEPOIS de o servidor gravar): fecha e recarrega, senão todo
+        // toque novo leva outro 409 (revisor de 50d84f6)
+        if(d&&d.turno_mudou){ fim(); atualizarTudo(); }
         return;
       }
       beep(1050,0.14); vibrar([60,50,60]);

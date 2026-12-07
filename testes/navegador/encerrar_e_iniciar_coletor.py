@@ -135,6 +135,31 @@ def rodada(pw, larg, alt, porta):
         pg.locator("#md-ok").click(); pg.wait_for_timeout(1500)
         ok(len(posts) == 2 and posts[1].get("proximo") == "" and len(abertos()) == 0,
            f"[{larg}] Nenhum: POST sem próximo e as duas sem turno ({posts[-1:]}, {abertos()})")
+
+        # 6. revisor de 50d84f6: abrir o Encerrar RELÊ o turno (sugestão velha) e,
+        #    se outro aparelho trocou o turno no meio, o 409 fecha a tela e recarrega
+        pg.evaluate("document.querySelectorAll('.modal-fundo').forEach(e=>e.remove())")
+        s, _ = api(base, "POST", "/bobinas/turno-corte/iniciar", {"turno": "A", "maquinas": ["P1", "P2"]})
+        gets = []
+        pg.on("request", lambda rq: gets.append(1) if rq.method == "GET" and rq.url.endswith("/bobinas/turno-corte") else None)
+        sugestao["v"] = "C"
+        pg.evaluate("carregarTurnoCorte()"); pg.wait_for_timeout(600)   # card com o A aberto
+        pg.evaluate("TC.proximo_sugerido='A'")            # o que estava na tela (velho)
+        antes = len(gets)
+        pg.locator("#turno-corte button", has_text="Encerrar turno").click()
+        pg.wait_for_selector("#md-proximo")
+        marcados = [c.strip() for c in pg.locator("#md-proximo .chip.sel").all_inner_texts()]
+        ok(len(gets) > antes and marcados == ["Turno C"],
+           f"[{larg}] abrir o Encerrar relê o turno: vale a sugestão NOVA (C), não a velha (A): {marcados}")
+        ids = [r[0] for r in sqlite3.connect(db).execute("SELECT id FROM turnos_corte WHERE fim IS NULL ORDER BY id")]
+        s, _ = api(base, "POST", "/bobinas/turno-corte/encerrar",
+                   {"senha": "1234", "maquinas": ["P1", "P2"], "proximo": "EXTRA", "turnos_ids": ids})
+        ok(s == 200, f"[{larg}] outro aparelho troca para EXTRA enquanto a tela está aberta")
+        pg.fill("#md-senha", "1234")
+        pg.locator("#md-ok").click(); pg.wait_for_timeout(1500)
+        ok(pg.locator("#md-proximo").count() == 0, f"[{larg}] o 409 (turno mudou) fecha a tela do Encerrar")
+        ok("Extra" in pg.locator("#turno-corte").inner_text(), f"[{larg}] e o card já mostra o Extra (recarregou)")
+        ok(all(t == "EXTRA" for _, t, _ in abertos()) and len(abertos()) == 2, f"[{larg}] o EXTRA do outro aparelho segue aberto")
     finally:
         try:
             if br: br.close()

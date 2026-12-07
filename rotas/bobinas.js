@@ -424,12 +424,15 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // Com `proximo`, o mesmo pedido repetido (toque duplo, rede reenviando)
     // fecharia o turno que ELE MESMO acabou de abrir. Por isso vem junto quais
     // turnos a tela viu abertos (`turnos_ids`); se não são os abertos agora,
-    // outro pedido já fechou → recusa sem mexer em nada.
-    if (proximo) {
+    // outro pedido já fechou → recusa sem mexer em nada. Vale também para o
+    // "Nenhum" que manda `turnos_ids` (revisor de 50d84f6: um aparelho com a
+    // tela velha fechava o EXTRA recém-aberto por outro e gravava a parte de
+    // novo). Obrigatório só com `proximo`: a tela antiga não manda o campo.
+    if (!iniciar && (proximo || Array.isArray(body.turnos_ids))) {
       const vistos = Array.isArray(body.turnos_ids) ? body.turnos_ids.map(Number).sort((a, b) => a - b) : null;
       const abertosAgora = fechando.map(t => Number(t.id)).sort((a, b) => a - b);
       if (!vistos || vistos.join(',') !== abertosAgora.join(','))
-        return jsonErr(res, 409, 'O turno já foi encerrado (outro toque ou outro aparelho). Confira o card do turno.',
+        return jsonErr(res, 409, 'O turno mudou desde que esta tela abriu (outro toque ou outro aparelho). Confira o card do turno.',
                        { turno_mudou: true });
     }
     const partes = [], faltam = [];
@@ -472,7 +475,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
       const abrir = proximo ? fechando.map(t => t.maquina) : [];
       makeTransaction(() => {
         gravarPartes();
-        for (const t of fechando) fechar.run(agora, 'encerrado', operador, agora, t.id);
+        // com o próximo aberto junto é uma TROCA de turno (mesmo motivo do
+        // "Iniciar por cima"; o painel da VPS escreve "na troca de turno")
+        for (const t of fechando) fechar.run(agora, abrir.length ? 'troca' : 'encerrado', operador, agora, t.id);
         for (const p of abrir)
           db.prepare(`INSERT INTO turnos_corte (maquina, turno, inicio, aberto_por, alterado_em) VALUES (?,?,?,?,?)`)
             .run(p, proximo, agora, operador, agora);
