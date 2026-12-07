@@ -154,7 +154,9 @@ const usaNome = (texto, nome) =>
 // "bloco" — "// x`; } topo();" fecha um template e roda no topo (revisor de ab01092).
 function linhasDeCodigo(texto, inicio, qtd) {
   const r = [];
-  let bloco = false, anterior = '';
+  let bloco = false;
+  // a linha de ANTES do trecho também conta: "abc\" fora dele continua a string
+  let anterior = inicio > 1 ? (texto.split('\n')[inicio - 2] || '') : '';
   const lin = trechos(texto, inicio, qtd);
   for (const [a, b] of lin) {
     const t = texto.slice(a, b);
@@ -182,25 +184,21 @@ const PARAMS_CJS = ['exports', 'require', 'module', '__filename', '__dirname'];
 function emPosicaoDeComando(novo, pd) {
   const ls = novo.split('\n');
   const i = pd.novo[0] - 1, n = pd.novo[1];
-  const comPontos = [...ls.slice(0, i), ';', ...ls.slice(i, i + n), ';', ...ls.slice(i + n)].join('\n');
+  // antes: uma declaração "let" (não cabe depois de "if (x)" sem chave nem
+  // de rótulo, onde o ";" cabia — 2º passe do revisor); depois: ";"
+  const comPontos = [...ls.slice(0, i), 'let __eko_sentinela__;', ...ls.slice(i, i + n), ';', ...ls.slice(i + n)].join('\n');
   try { vm.compileFunction(comPontos, PARAMS_CJS); return true; } catch (e) { return false; }
 }
-// Linha da diretiva 'use strict' no começo do arquivo (0 = não tem).
-function linhaUseStrict(texto) {
-  const ls = texto.split('\n');
-  for (let i = 0; i < ls.length; i++) {
-    const t = ls[i].trim();
-    if (!t || t.startsWith('//')) continue;
-    return /^['"]use strict['"]\s*;?$/.test(t) ? i + 1 : 0;
-  }
-  return 0;
+// O arquivo roda em modo estrito? Pergunta à própria engine (qualquer
+// cabeçalho, comentário na linha do 'use strict' etc.): "with" só compila fora
+// do modo estrito. null = nem compila.
+function modoEstrito(texto) {
+  try { vm.compileFunction(texto, PARAMS_CJS); } catch (e) { return null; }
+  try { vm.compileFunction(texto + '\n;with ({}) {}', PARAMS_CJS); return false; } catch (e) { return true; }
 }
 // Funções novas inseridas no topo: devolve os nomes, ou null se não é o caso.
 function funcaoNova(velho, novo, pd) {
   if (pd.velho[1] !== 0 || pd.novo[1] === 0) return null;
-  // antes do 'use strict' a diretiva deixa de valer para o arquivo inteiro
-  const us = linhaUseStrict(velho);
-  if (us && pd.velho[0] < us) return null;
   const nomes = [];
   for (const l of linhasDe(novo, pd.novo[0], pd.novo[1])) {
     const m = l.match(RE_DECL_FUNCAO);
@@ -209,6 +207,8 @@ function funcaoNova(velho, novo, pd) {
   if (!nomes.length || new Set(nomes).size !== nomes.length) return null;
   if (nomes.some(n => usaNome(velho, n))) return null;
   if (!emPosicaoDeComando(novo, pd)) return null;
+  // inserida antes do 'use strict', a diretiva deixa de valer no arquivo inteiro
+  if (modoEstrito(velho) !== modoEstrito(novo)) return null;
   return nomes;
 }
 
@@ -258,6 +258,13 @@ function listaNova(velho, novo, pd) {
   if (!va.every(n => nb.includes(n))) return null;           // tirou nome → topo
   const novos = nb.filter(n => !va.includes(n));
   if (!novos.length || novos.some(n => usaNome(velho, n))) return null;
+  // no exports, o nome novo tem de estar DECLARADO no arquivo (função, const,
+  // let, var ou class na coluna 0); senão a carga quebra e um teste com
+  // try { require } engoliria o erro (2º passe do revisor)
+  if (b.tipo === 'exports') {
+    const declarado = n => new RegExp(`^(?:(?:async\\s+)?function\\s*\\*?\\s*${n.replace(/\$/g, '\\$')}\\s*\\(|(?:const|let|var|class)\\s+${n.replace(/\$/g, '\\$')}\\b)`, 'm').test(novo);
+    if (!novos.every(declarado)) return null;
+  }
   return novos;
 }
 

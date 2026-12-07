@@ -224,7 +224,7 @@ r = escN(mud(pd([1, 1], [1, 1])), A_NOVO.replace('const X = 1;', 'const X = 2;')
 ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']), 'constante do topo mudada, com textoNovo → continua topo (os 4)', r);
 // lista de nomes: exports e require
 const EXP_V = "module.exports = { f, g, morta };", EXP_N = "module.exports = { f, g, morta, nova };";
-ok(igual(M.listaNova(A_JS, A_JS.replace(EXP_V, EXP_N), pd([10, 1], [10, 1])) || [], ['nova']), 'listaNova: nome acrescentado no module.exports');
+ok(igual(M.listaNova(A_JS, A_JS.replace(EXP_V, EXP_N) + 'function nova() {}\n', pd([10, 1], [10, 1])) || [], ['nova']), 'listaNova: nome acrescentado no module.exports (e declarado no arquivo)');
 ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, X };"), pd([10, 1], [10, 1])) === null,
    'listaNova: exportar nome que já existe no arquivo (X) → não é declaração nova');
 ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g };"), pd([10, 1], [10, 1])) === null,
@@ -240,7 +240,7 @@ const ARR = ["const LISTA = [a, b];", ""].join('\n');
 ok(M.listaNova(ARR, ARR.replace('[a, b]', '[a, b, c]'), pd([1, 1], [1, 1])) === null,
    'listaNova: nome acrescentado num ARRAY (muda dado) → não é declaração nova');
 const EXP_ML = ["function a() {}", "module.exports = {", "  a,", "  b,", "};", ""].join('\n');
-ok(igual(M.listaNova(EXP_ML, EXP_ML.replace('  b,\n', '  b,\n  c,\n'), pd([4, 0], [5, 1])) || [], ['c']),
+ok(igual(M.listaNova(EXP_ML, EXP_ML.replace('  b,\n', '  b,\n  c,\n') + 'const c = 3;\n', pd([4, 0], [5, 1])) || [], ['c']),
    'listaNova: module.exports em várias linhas, linha nova no meio');
 // pedaço misto (o git junta a linha de f com a função nova): velho [3,1] → novo [3,5]
 const A_MISTO = A_NOVO;   // mesmo texto; só o recorte do diff muda
@@ -261,8 +261,17 @@ ok(!r.tudo && igual(r.testes, ['t1.js', 't2.js', 't3.js', 't4.js']),
                { p: 'lib/b.js', status: 'M', pedacos: [pd([1, 1], [1, 1])] }],
     textoVelho: p => p === 'lib/b.js' ? textoB : A_JS,
     textoNovo: p => p === 'lib/b.js' ? textoB.replace('return 1', 'return 2') : A_JS.replace(EXP_V, "module.exports = { f, g, morta, nvoa };") });
-  ok(!r2.tudo && r2.conferir.some(c => c.p === 'lib/a.js' && c.carregado),
-     'A: nome novo só no exports + outra mudança em lib/b.js → a conferência exige que a rodada CARREGUE lib/a.js', r2);
+  ok(!r2.tudo && ['t1.js', 't2.js', 't3.js', 't4.js'].every(t => r2.testes.includes(t)),
+     'A: nome novo só no exports (sem declaração) + outra mudança em lib/b.js → rodam TODOS que carregam lib/a.js', r2);
+  // declarado no arquivo (função nova junto) → isento, e a conferência exige a carga
+  const r3 = M.escolherNucleo({ mapa: mapaAB, testesTopo: todos,
+    mudancas: [{ p: 'lib/a.js', status: 'M', pedacos: [pd([10, 1], [10, 1])] },
+               { p: 'lib/b.js', status: 'M', pedacos: [pd([1, 1], [1, 1])] }],
+    textoVelho: p => p === 'lib/b.js' ? textoB : A_JS,
+    textoNovo: p => p === 'lib/b.js' ? textoB.replace('return 1', 'return 2')
+                                      : A_JS.replace(EXP_V, "module.exports = { f, g, morta, nova };") + 'const nova = 1;\n' });
+  ok(!r3.tudo && r3.conferir.some(c => c.p === 'lib/a.js' && c.carregado),
+     'A: nome novo no exports, declarado → a conferência exige que a rodada CARREGUE lib/a.js', r3);
 }
 // C: function na coluna 0 como ARGUMENTO de uma chamada no topo não é declaração
 const REG_V = ["registrar(", "  f,", ");", "function f() { return 1; }", ""].join('\n');
@@ -274,6 +283,35 @@ const STR_N = "function nova() {}\n" + STR_V;
 ok(M.funcaoNova(STR_V, STR_N, pd([0, 0], [1, 1])) === null, "D: inserção antes do 'use strict' → não é declaração nova");
 ok(igual(M.funcaoNova(STR_V, STR_V.replace("'use strict';\n", "'use strict';\nfunction nova() {}\n"), pd([1, 0], [2, 1])) || [], ['nova']),
    "D: depois do 'use strict' continua valendo");
+// 2º passe do revisor (a076a84)
+// C: depois de "if (cond)" sem chave ou de um rótulo, o ";" também cabia → a função vira o corpo do if
+{
+  const IFV = ["if (process.env.X)", "fazer();", "function f() { return 1; }", ""].join('\n');
+  const IFN = IFV.replace('if (process.env.X)\n', 'if (process.env.X)\nfunction nova() {}\n');
+  ok(M.funcaoNova(IFV, IFN, pd([1, 0], [2, 1])) === null, 'C: função logo depois de "if (cond)" sem chave → não é declaração nova');
+  const ROV = ["volta:", "for (;;) break volta;", ""].join('\n');
+  const RON = ROV.replace('volta:\n', 'volta:\nfunction nova() {}\n');
+  ok(M.funcaoNova(ROV, RON, pd([1, 0], [2, 1])) === null, 'C: função logo depois de um rótulo → não é declaração nova');
+}
+// D: cabeçalho de comentário ou comentário na mesma linha do 'use strict'
+for (const [nome, cab] of [['/* */ em várias linhas', '/*\n * cabeçalho\n */\n'], ['/** */ numa linha', '/** x */\n'], ['nada', '']]) {
+  const v = cab + "'use strict';\nfunction f(o) { o.x = 1; }\n";
+  ok(M.funcaoNova(v, 'function nova() {}\n' + v, pd([0, 0], [1, 1])) === null, `D: inserção antes do cabeçalho (${nome}) e do 'use strict' → não`);
+}
+{
+  const v = "'use strict' // comentário\nfunction f(o) { o.x = 1; }\n";
+  ok(M.funcaoNova(v, 'function nova() {}\n' + v, pd([0, 0], [1, 1])) === null, "D: 'use strict' com comentário na mesma linha → inserção antes dele não vale");
+  ok(igual(M.funcaoNova(v, v.replace('\nfunction f', '\nfunction nova() {}\nfunction f'), pd([1, 0], [2, 1])) || [], ['nova']),
+     "D: depois do 'use strict' // comentário continua valendo");
+}
+// A (reforço): nome novo no module.exports que não está declarado no arquivo → não é "nome novo na lista"
+ok(M.listaNova(A_JS, A_JS.replace(EXP_V, "module.exports = { f, g, morta, nvoa };"), pd([10, 1], [10, 1])) === null,
+   'A: nome novo no exports sem declaração no arquivo (nvoa) → não vale como lista nova');
+// B: "// …" logo depois de uma linha de FORA do pedaço que termina em "\" (string continuada) é código
+{
+  const t = ["var s = 'abc\\", "// isto é texto da string'; topo();", ""].join('\n');
+  ok(M.linhasDeCodigo(t, 2, 1).length === 1, 'B: linha depois de "\\" no fim (fora do pedaço) conta como código', M.linhasDeCodigo(t, 2, 1));
+}
 // B: linha com crase não é comentário (fecha template e roda código no topo)
 {
   const t1 = ["function nova() { return `", "// x`; } globalThis.EFEITO = 1;", ""].join('\n');
