@@ -86,9 +86,20 @@
     };
   }
 
+  // "Não, é bobina nova" imprime com o peso que está na balança AGORA. Se
+  // a bobina mexeu (ou a balança não está estável) desde a pergunta, o peso
+  // não é mais o que o operador viu: pede para pesar de novo (revisor 08/12).
+  // d.peso_bruto = o bruto que gerou a pergunta (409); bruto = o da balança agora.
+  function pesoMudou(d, bruto, estavel) {
+    if (!estavel) return true;
+    var antes = Number(d && d.peso_bruto), agora = Number(bruto);
+    if (!Number.isFinite(antes) || !Number.isFinite(agora)) return true;
+    return Math.abs(agora - antes) > 0.05;
+  }
+
   var api = { MIN_AD_KG: MIN_AD_KG, lerIdRefugo: lerIdRefugo, ehAD: ehAD, taraDoRefugo: taraDoRefugo,
               liquidoRefugo: liquidoRefugo, podeRegistrar: podeRegistrar, linhaBobina: linhaBobina,
-              quandoSaiu: quandoSaiu, textoPerguntaSobra: textoPerguntaSobra };
+              quandoSaiu: quandoSaiu, textoPerguntaSobra: textoPerguntaSobra, pesoMudou: pesoMudou };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else raiz.RefugoBobina = api;
 })(typeof window !== 'undefined' ? window : this);

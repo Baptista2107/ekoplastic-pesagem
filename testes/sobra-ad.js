@@ -179,6 +179,11 @@ async function p(maq) {
   const tpOntem = RB.textoPerguntaSobra({ sobra_de: 'O1', peso: 300, maquina: 'P2', encerrada_em: '2026-12-07T23:30:00Z',
                                          peso_liquido: 40 }, agora);
   ok(/saiu da P2 em 07\/12 às 20:30\)\?$/.test(tpOntem.pergunta), 'texto: saída de ontem leva o dia', tpOntem.pergunta);
+  const d409 = { peso_bruto: 153.3 };
+  ok(!RB.pesoMudou(d409, 153.3, true) && !RB.pesoMudou(d409, 153.35, true)
+     && RB.pesoMudou(d409, 153.4, true) && RB.pesoMudou(d409, 0, true) && RB.pesoMudou(d409, 153.3, false)
+     && RB.pesoMudou({}, 153.3, true),
+     '"Não, é nova": só imprime com o mesmo peso da pergunta e a balança estável');
 
   if (!await subir()) { console.log('Servidor de teste não subiu.'); process.exit(1); }
   try {
@@ -209,6 +214,10 @@ async function p(maq) {
        'consulta da O: tara do tubete 3,3 kg, sem refugo ainda', r.body);
     r = await req('POST', '/bobinas/baixa', { id: 'O9960001', destino: 'P2', operador: 'HOZANA', turno: 'A' });
     ok(r.status === 409 && r.body.ja_baixada === true, 'sem repesar, a AD não monta de novo', r.body);
+    r = await req('POST', '/etiqueta/O9960001/bipar');
+    ok(r.status === 409 && /já saiu da sacoleira P2\. Se sobrou bobina, pese em REFUGO/.test(r.body.erro || '')
+       && etq('O9960001').status === 'consumida',
+       'bipar no leitor do Mini PC a O que saiu: recusado, mandando pesar em REFUGO', r.body);
 
     // 3. repesagem
     r = await req('POST', '/bobinas/refugo', { id: 'O9960001', peso_bruto: 22 });
@@ -237,10 +246,11 @@ async function p(maq) {
     r = await req('POST', `/bobinas/refugo/${okR.body.refugo.id}/etiqueta`);
     ok(r.status === 200 && /BOBINA ALTA DENSIDADE/.test(ultimoEPL()), 'botão 🖨 reimprime no layout da AD', r.body);
 
-    // 5. leitor do Mini PC
+    // 5. leitor do Mini PC (com a sobra já pesada: manda ao coletor)
     r = await req('POST', '/etiqueta/O9960001/bipar');
-    ok(r.status === 409 && /REFUGO/.test(r.body.erro || '') && etq('O9960001').status === 'consumida',
-       'bipar a O no leitor do Mini PC: recusado, mandando ao REFUGO', r.body);
+    ok(r.status === 409 && /já voltou ao estoque como sobra \(150\.0 kg\).*coletor/.test(r.body.erro || '')
+       && etq('O9960001').status === 'consumida',
+       'bipar a O com a sobra já pesada: recusado, dizendo que já voltou e é pelo coletor', r.body);
 
     // 6. 2ª montagem na P2
     r = await req('POST', '/bobinas/baixa', { id: 'O9960001', destino: 'P2', operador: 'CARINE', turno: 'A' });

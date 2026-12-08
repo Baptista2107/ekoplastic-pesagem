@@ -1275,7 +1275,17 @@ async function responderSobra(resp) {
   document.getElementById('btn-sobra-sim').disabled = true;
   document.getElementById('btn-sobra-nao').disabled = true;
   if (resp === 'cancelar') { fecharSobra(); atualizarBotaoImprimir(); return; }
-  if (resp === 'nao') { fecharSobra(); await imprimirEtiqueta(true); return; }
+  if (resp === 'nao') {
+    fecharSobra();
+    // o mesmo peso da pergunta, senão a etiqueta sairia com outro (revisor 08/12)
+    if (RefugoBobina.pesoMudou(d, state.pesoBruto || state.pesoAtual, state.balancaEstavel)) {
+      toast('O peso na balança mudou desde a pergunta. Espere estabilizar e toque em IMPRIMIR de novo.', 'warn', 7000);
+      atualizarBotaoImprimir();
+      return;
+    }
+    await imprimirEtiqueta(true);
+    return;
+  }
   try {
     const r = await fetch(URL_BASE + '/bobinas/refugo', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },

@@ -105,8 +105,12 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     // "sem bobina" no coletor.
     // Se ela já saiu da sacoleira e sobrou bobina (08/12/2026), o caminho de
     // volta é o REFUGO, que pesa e registra a sobra: o bipe daqui continua recusado.
+    // Com a sobra já pesada (refugo aberto) ela está no estoque: o próximo passo é o coletor.
     if (et.tipo === 'outras' && et.status === 'consumida') {
-      return jsonErr(res, 409, et.encerrada_em
+      const sobraDeVolta = et.encerrada_em ? refugoAbertoDe(et.id) : null;
+      return jsonErr(res, 409, sobraDeVolta
+        ? `A ${et.id} já voltou ao estoque como sobra (${Number(sobraDeVolta.peso).toFixed(1)} kg). Para usar, bipe no coletor da sacoleira.`
+        : et.encerrada_em
         ? `A ${et.id} já saiu da sacoleira${et.destino ? ' ' + et.destino : ''}. Se sobrou bobina, pese em REFUGO com esta etiqueta.`
         : `A ${et.id} já foi para a sacoleira${et.destino ? ' ' + et.destino : ''}. Não bipe de novo.`,
         { etiqueta_id: et.id, status: et.status, trava: 'outras_consumida' });

@@ -10,8 +10,9 @@ pergunta "É a sobra da O…?" antes de imprimir. Sobe o server.js de verdade
      O9990001 (312,7 kg, saiu da P2 às HH:MM)?"; nada é impresso antes da
      resposta. "Sim, é a sobra" (dois toques) grava UM refugo de 150 kg na
      O9990001 e nenhuma etiqueta nova na sessão.
-  2. Mini PC: "Cancelar" fecha sem gravar nada; de novo, "Não, é bobina
-     nova" imprime a O nova de 150 kg (aparece na lista para bipar).
+  2. Mini PC: "Cancelar" fecha sem gravar nada; "Não" com a bobina mexida
+     depois da pergunta avisa e não imprime; com o mesmo peso, "Não, é
+     bobina nova" imprime a O nova de 150 kg (aparece na lista para bipar).
   3. Coletor TC60 (360×690, UA do app): a janela cabe na largura, botões
      com pelo menos 56 px, e o "Sim" pelo toque funciona.
   4. Nenhum erro de JS.
@@ -194,6 +195,16 @@ def main():
             pg.wait_for_timeout(500)
             ok(fechou and not novas() and refugos("O9990002") == 0, "Cancelar: fecha sem gravar nada", novas())
             ok(esperar(pg, "() => !document.getElementById('btn-imprimir').disabled"), "IMPRIMIR volta a ficar liberado")
+            # "Não" com a bobina mexida depois da pergunta: não imprime outro peso (revisor 08/12)
+            pg.locator("#btn-imprimir").click()
+            aberta = esperar(pg, "() => document.getElementById('modal-sobra').classList.contains('on')")
+            pesar(pg, 160.0)
+            if aberta: pg.locator("#btn-sobra-nao").click()
+            avisou = esperar(pg, "() => /peso na balança mudou/.test(document.getElementById('toast-area').textContent)")
+            pg.wait_for_timeout(800)
+            ok(aberta and avisou and not novas(), f"Não com o peso mudado (153,3 → 160,0): avisa e não imprime ({novas()})")
+            pesar(pg, 153.3)
+            ok(esperar(pg, "() => !document.getElementById('btn-imprimir').disabled"), "de volta a 153,3: IMPRIMIR liberado")
             pg.locator("#btn-imprimir").click()
             aberta = esperar(pg, "() => document.getElementById('modal-sobra').classList.contains('on')")
             if aberta: pg.locator("#btn-sobra-nao").click()
