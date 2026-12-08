@@ -73,17 +73,37 @@
   // Pergunta da pesagem de bobina AD que parece sobra (409 sobra_de do
   // POST /etiquetas/outras — lib/sobra-ad.js). Texto puro: a tela escapa.
   // d = { sobra_de, peso, maquina, encerrada_em, peso_liquido }
+  // Com mais de uma candidata (d.candidatas, revisor de 7938a2b) a pergunta
+  // vira "de qual destas?" e cada O ganha um botão; com uma só, o "Sim" de
+  // sempre. opcoes = [{ id, texto }] → um botão cada, que responde "é a sobra da id".
   function textoPerguntaSobra(d, agora) {
+    var lista = Array.isArray(d.candidatas) && d.candidatas.length ? d.candidatas : [d];
     var q = quandoSaiu(d.encerrada_em, agora);
+    var varias = lista.length > 1;
     return {
       titulo: '♻ Esta bobina pode ser uma sobra',
-      pergunta: 'É a sobra da ' + d.sobra_de + ' (' + kg(d.peso) + ', saiu da ' + (d.maquina || 'sacoleira') +
-        (q ? ' ' + q : '') + ')?',
+      pergunta: varias ? 'Esta bobina é a sobra de qual destas?'
+        : 'É a sobra da ' + d.sobra_de + ' (' + kg(d.peso) + ', saiu da ' + (d.maquina || 'sacoleira') +
+          (q ? ' ' + q : '') + ')?',
       detalhe: 'Na balança agora: ' + kg(d.peso_liquido) + ' líquidos. Se for a sobra, ela volta ao estoque com a ' +
-        'etiqueta ' + d.sobra_de + ' e não entra no pedido de compra.',
+        (varias ? 'etiqueta antiga dela' : 'etiqueta ' + d.sobra_de) + ' e não entra no pedido de compra.',
       sim: 'Sim, é a sobra',
       nao: 'Não, é bobina nova',
+      opcoes: varias
+        ? lista.map(function (c) {
+            var qc = quandoSaiu(c.encerrada_em, agora);
+            return { id: c.sobra_de, texto: c.sobra_de + ' · ' + (c.maquina || '—') + (qc ? ' · saiu ' + qc : '') +
+                     ' · ' + kg(c.peso) + (c.aguardando ? ' · aguardando repesagem' : '') };
+          })
+        : [{ id: d.sobra_de, texto: 'Sim, é a sobra' }],
     };
+  }
+
+  // Corpo extra do "Não, é bobina nova": a pergunta que foi respondida (as O
+  // mostradas e o bruto de então). O servidor confere (lib/sobra-ad.js).
+  function perguntaRespondida(d) {
+    var lista = Array.isArray(d.candidatas) && d.candidatas.length ? d.candidatas : [d];
+    return { sobra_de: lista.map(function (c) { return c.sobra_de; }), peso_bruto: d.peso_bruto };
   }
 
   // "Não, é bobina nova" imprime com o peso que está na balança AGORA. Se
@@ -99,7 +119,8 @@
 
   var api = { MIN_AD_KG: MIN_AD_KG, lerIdRefugo: lerIdRefugo, ehAD: ehAD, taraDoRefugo: taraDoRefugo,
               liquidoRefugo: liquidoRefugo, podeRegistrar: podeRegistrar, linhaBobina: linhaBobina,
-              quandoSaiu: quandoSaiu, textoPerguntaSobra: textoPerguntaSobra, pesoMudou: pesoMudou };
+              quandoSaiu: quandoSaiu, textoPerguntaSobra: textoPerguntaSobra, pesoMudou: pesoMudou,
+              perguntaRespondida: perguntaRespondida };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else raiz.RefugoBobina = api;
 })(typeof window !== 'undefined' ? window : this);

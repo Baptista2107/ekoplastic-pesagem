@@ -96,7 +96,7 @@ def main():
         sql("""INSERT INTO sessoes (tipo, inicio, fim, fornecedor, bling_status, bling_id)
                VALUES ('outras', ?, ?, 'IKATUPLAST', 'enviado', '99001')""", agora, agora)
         ses_velha = sql("SELECT MAX(id) FROM sessoes")[0][0]
-        for i in (1, 2, 3):
+        for i in (1, 2, 3, 4):
             sql("""INSERT INTO etiquetas (id, seq, tipo, material_key, material_nome, fornecedor, lote, peso, codigo, sku,
                                           status, hora_impressao, hora_bipagem, cor, sessao_id)
                    VALUES (?, ?, 'outras', 'BOBINA_AD', 'Bobina AD Verde 1,52', 'IKATUPLAST', '-', 312.7, ?, 'BOB.VER.1,52',
@@ -104,10 +104,12 @@ def main():
         r = req("/bobinas/turno-corte/iniciar", {"turno": "A", "maquinas": ["P2"], "operador": "SUP"})
         ok(r.get("ok"), "turno A aberto na P2", r)
 
-        def sai_da_p2(eid):
+        def sai_da_p2(eid, sobrou=False):
             a = req("/bobinas/baixa", {"id": eid, "destino": "P2", "operador": "HOZANA", "turno": "A"})
-            b = req("/bobinas/finalizar", {"sacoleira": "P2", "fardos": 3, "formato": "38x48", "acabou": True, "operador": "HOZANA"})
-            ok(a.get("ok") and b.get("ok"), f"{eid} montada e tirada da P2 (✓ Bobina finalizou)", [a, b])
+            b = req("/bobinas/finalizar", {"sacoleira": "P2", "fardos": 3, "formato": "38x48", "operador": "HOZANA",
+                                           **({"refugo": True} if sobrou else {"acabou": True})})
+            ok(a.get("ok") and b.get("ok"), f"{eid} montada e tirada da P2 ({'♻ Sobrou bobina' if sobrou else '✓ Bobina finalizou'})", [a, b])
+            time.sleep(0.05)
             return sql("SELECT encerrada_em FROM etiquetas WHERE id = ?", eid)[0][0]
 
         def hora_br(iso):
@@ -174,7 +176,9 @@ def main():
             ok(imp1 == imp0 and not novas(), "nada impresso nem gravado antes da resposta", [imp1 - imp0, novas()])
             if PRINTS: janela.screenshot(path=str(PRINTS / "sobra_minipc_pergunta.png"))
             if aberta:
-                pg.locator("#btn-sobra-sim").dblclick()
+                bts = pg.locator("#sobra-opcoes button").all_inner_texts()
+                ok(bts == ["Sim, é a sobra"], f"uma candidata: um botão 'Sim, é a sobra': {bts}")
+                pg.locator("#sobra-opcoes button").first.dblclick()
                 esperar(pg, "() => !document.getElementById('modal-sobra').classList.contains('on')")
                 esperar(pg, "() => /Sobra da O9990001/.test(document.getElementById('toast-area').textContent)")
             pg.wait_for_timeout(800)
@@ -215,14 +219,23 @@ def main():
             ctx.close()
 
             # ── 3. Coletor 360×690 ───────────────────────────────────
-            print("\n[3] Coletor TC60 360×690")
+            # revisor de 7938a2b: duas O do mesmo item aguardando repesagem; a
+            # sobra é da MAIS ANTIGA (O9990003). A tela mostra um botão por O.
+            print("\n[3] Coletor TC60 360×690: várias candidatas, uma por botão")
             sql("UPDATE sessoes SET fim = ?, bling_status = 'enviado' WHERE fim IS NULL AND tipo = 'outras'", agora)
-            sai_da_p2("O9990003")
+            enc3 = sai_da_p2("O9990003", sobrou=True)
+            enc4 = sai_da_p2("O9990004", sobrou=True)
             ctx, janela, pg = contexto(360, 690, UA_APP)
             pg.locator(AD).click()
             pesar_e_imprimir(pg, 153.3)
             aberta = esperar(pg, "() => document.getElementById('modal-sobra').classList.contains('on')")
-            ok(aberta and "O9990003" in pg.locator("#sobra-pergunta").inner_text(), "pergunta da O9990003 no coletor")
+            ok(aberta and pg.locator("#sobra-pergunta").inner_text() == "Esta bobina é a sobra de qual destas?",
+               "pergunta 'de qual destas?' no coletor")
+            bts = pg.locator("#sobra-opcoes button").all_inner_texts() if aberta else []
+            esp = [f"O9990004 · P2 · saiu às {hora_br(enc4)} · 312,7 kg · aguardando repesagem",
+                   f"O9990003 · P2 · saiu às {hora_br(enc3)} · 312,7 kg · aguardando repesagem"]
+            ok(bts[:2] == esp and len(bts) == 3 and bts[2].startswith("O9990002 · P2 · saiu às ") and "aguardando" not in bts[2],
+               "um botão por O: as duas aguardando (mais nova primeiro) e a O9990002 que só acabou", bts)
             med = pg.evaluate("""() => { const w = document.documentElement.clientWidth, fora = [], peq = [];
                 for (const e of document.querySelectorAll('#modal-sobra *')) { const b = e.getBoundingClientRect();
                   if (!b.width || !b.height) continue;
@@ -232,10 +245,11 @@ def main():
             ok(not med["fora"], f"janela cabe em 360 px: {med['fora']}")
             ok(not med["peq"], f"botões da janela com pelo menos 56 px: {med['peq']}")
             if PRINTS: janela.screenshot(path=str(PRINTS / "sobra_coletor_pergunta.png"))
-            if aberta: pg.locator("#btn-sobra-sim").click()
+            if aberta: pg.locator("#sobra-opcoes button", has_text="O9990003").click()
             esperar(pg, "() => !document.getElementById('modal-sobra').classList.contains('on')")
             pg.wait_for_timeout(600)
-            ok(refugos("O9990003") == 1, "Sim no coletor: refugo gravado na O9990003")
+            ok(refugos("O9990003") == 1 and refugos("O9990004") == 0 and not novas()[1:],
+               f"botão da O9990003: a sobra vai para ela, não para a O9990004 ({refugos('O9990003')}/{refugos('O9990004')})")
             ctx.close()
             ok(not erros, f"sem erro de JS: {erros}")
     finally:

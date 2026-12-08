@@ -41,7 +41,7 @@ const path = require('node:path');
 const os   = require('node:os');
 
 const RB = require('../public/refugo-bobina.js');
-const { acharSobraAD } = require('../lib/sobra-ad.js');
+const { acharSobraAD, acharSobrasAD, conferirConfirmacaoNova } = require('../lib/sobra-ad.js');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 13968, PORT_CB = 18968, PORT_HTTPS = 14968;
@@ -176,6 +176,28 @@ async function p(maq) {
                      cand('O3', { encerrada_em: ha(3), encerrada_motivo: 'refugo' }),
                      cand('O2', { encerrada_em: ha(1), encerrada_motivo: 'finalizada' })], nova(150), agora);
   ok(s8 && s8.sobra_de === 'O3', 'regra: entre as aguardando, a que saiu por último (O3)', s8);
+  // lista inteira (revisor de 7938a2b): a tela mostra uma O por botão
+  const l8 = acharSobrasAD([cand('O1', { encerrada_em: ha(7), encerrada_motivo: 'refugo' }),
+                            cand('O3', { encerrada_em: ha(3), encerrada_motivo: 'refugo' }),
+                            cand('O2', { encerrada_em: ha(1), encerrada_motivo: 'troca' }),
+                            cand('O9', { sku: 'BOB.PT.1,16' })], nova(150), agora);
+  ok(l8.map(x => x.sobra_de).join() === 'O3,O1,O2' && l8[0].aguardando === true && l8[2].aguardando === false,
+     'regra: a lista leva todas na ordem (aguardando antes, a mais nova primeiro), sem outro item', l8);
+  ok(acharSobrasAD([cand('O1')], nova(19), agora).length === 0, 'regra: lista vazia quando não serve nenhuma');
+  // "Não, é nova" conferido no servidor
+  const sem = () => null;
+  const p8 = { sobra_de: ['O1', 'O3'], peso_bruto: 153.3 };
+  ok(conferirConfirmacaoNova(p8, 153.3, l8.filter(x => x.sobra_de !== 'O2'), sem) === null,
+     'confirmação: mesma pergunta, mesmo peso, nenhuma nova → pode imprimir');
+  ok(conferirConfirmacaoNova(p8, 153.3, [], id => (id === 'O3' ? { peso: 150 } : null)).motivo === 'ja_voltou'
+     && conferirConfirmacaoNova(p8, 153.3, [], id => (id === 'O3' ? { peso: 150 } : null)).sobra_de === 'O3',
+     'confirmação: uma O perguntada voltou como sobra (outra aba) → recusa citando a O3');
+  ok(conferirConfirmacaoNova(p8, 160, [], sem).motivo === 'peso_mudou' && conferirConfirmacaoNova(p8, 153.35, [], sem) === null,
+     'confirmação: peso diferente do da pergunta → recusa (±0,05 kg)');
+  ok(conferirConfirmacaoNova(p8, 153.3, l8, sem).motivo === 'candidata_nova'
+     && conferirConfirmacaoNova(undefined, 153.3, l8, sem).motivo === 'sem_pergunta'
+     && conferirConfirmacaoNova({ sobra_de: [], peso_bruto: 1 }, 1, l8, sem).motivo === 'sem_pergunta',
+     'confirmação: candidata que o operador não viu, ou sem a pergunta (tela velha) → pergunta de novo');
   ok(acharSobraAD(null, nova(150), agora) === null && acharSobraAD([], nova(150), agora) === null
      && acharSobraAD([cand('O1')], { sku: 'BOB.PT.1,52', peso: 'x' }, agora) === null,
      'regra: sem candidata ou peso ilegível → null');
@@ -192,6 +214,17 @@ async function p(maq) {
      && RB.pesoMudou(d409, 153.4, true) && RB.pesoMudou(d409, 0, true) && RB.pesoMudou(d409, 153.3, false)
      && RB.pesoMudou({}, 153.3, true),
      '"Não, é nova": só imprime com o mesmo peso da pergunta e a balança estável');
+  ok(tp.opcoes.length === 1 && tp.opcoes[0].id === 'O0000123' && tp.opcoes[0].texto === 'Sim, é a sobra'
+     && JSON.stringify(RB.perguntaRespondida({ sobra_de: 'O0000123', peso_bruto: 153.3 })) === '{"sobra_de":["O0000123"],"peso_bruto":153.3}',
+     'tela, uma candidata: um botão "Sim, é a sobra"; o "Não" leva a O perguntada e o bruto');
+  const dL = { sobra_de: 'O5', peso: 240, maquina: 'P2', encerrada_em: '2026-12-08T17:05:00Z', peso_liquido: 100, peso_bruto: 102.5,
+               candidatas: [{ sobra_de: 'O5', peso: 240, maquina: 'P2', encerrada_em: '2026-12-08T17:05:00Z', aguardando: true },
+                            { sobra_de: 'O3', peso: 237, maquina: 'P2', encerrada_em: '2026-12-08T12:40:00Z', aguardando: true }] };
+  const tL = RB.textoPerguntaSobra(dL, agora);
+  ok(tL.pergunta === 'Esta bobina é a sobra de qual destas?' && tL.opcoes.map(o => o.id).join() === 'O5,O3'
+     && tL.opcoes[1].texto === 'O3 · P2 · saiu às 09:40 · 237,0 kg · aguardando repesagem'
+     && JSON.stringify(RB.perguntaRespondida(dL).sobra_de) === '["O5","O3"]',
+     'tela, duas candidatas: um botão por O (máquina, hora, peso); o "Não" leva as duas', tL.opcoes);
 
   if (!await subir()) { console.log('Servidor de teste não subiu.'); process.exit(1); }
   try {
@@ -331,13 +364,20 @@ async function p(maq) {
     r = await req('POST', '/etiquetas/outras', { sessao_id: sesAb, item_codigo: 'BOB.PT.1,16', peso: 102.5, peso_bruto: 102.5, clientToken: 'sad-4' });
     ok(r.status === 200 && r.body.id && naSessao().length === 2, 'mesmo peso de outro item (Preta 1,16): imprime normal', r.body);
 
-    // "Não, é bobina nova"
+    // "Não, é bobina nova": o servidor confere a pergunta respondida
     imp0 = nImpressas();
+    const perg2 = { sobra_de: ['O9960002'], peso_bruto: 102.5 };
     r = await pesagem('sad-1', 102.5, { confirmar_nova: true });
+    ok(r.status === 409 && r.body.sobra_de === 'O9960002' && nImpressas() === imp0 && naSessao().length === 2,
+       '"Não" sem a pergunta respondida (tela velha): pergunta de novo, nada impresso', r.body);
+    r = await pesagem('sad-1', 105, { confirmar_nova: true, pergunta: perg2 });
+    ok(r.status === 409 && r.body.peso_mudou === true && !r.body.sobra_de && nImpressas() === imp0 && naSessao().length === 2,
+       '"Não" com peso diferente do da pergunta (102,5 → 105): recusado, nada impresso', r.body);
+    r = await pesagem('sad-1', 102.5, { confirmar_nova: true, pergunta: perg2 });
     const novaId = r.body && r.body.id;
     ok(r.status === 200 && novaId && naSessao().some(x => x.id === novaId && x.peso === 100) && nImpressas() === imp0 + 1,
-       '"Não, é bobina nova": imprime a O nova de 100 kg na sessão', r.body);
-    ok(/Bobina AD NOVA BOB\.VER\.1,16 de 100 kg pesada com a O9960002 .*o operador confirmou que é bobina nova/.test(logTxt()),
+       '"Não, é bobina nova" com a pergunta: imprime a O nova de 100 kg na sessão', r.body);
+    ok(/Bobina AD NOVA BOB\.VER\.1,16 de 100 kg \(bruto 102\.5\) pesada com O9960002 perguntada\(s\) como sobra: o operador confirmou que é bobina nova/.test(logTxt()),
        'log: registrou que o operador confirmou bobina nova com a O9960002 parecida',
        (logTxt().match(/[^\n]*O9960002[^\n]*/g) || []).slice(-3));
     r = await pesagem('sad-1', 102.5);
@@ -362,25 +402,52 @@ async function p(maq) {
        (logTxt().match(/[^\n]*SOBRA AD: O9960002[^\n]*/g) || []));
     r = await pesagem('sad-5', 102.5);
     ok(r.status === 200 && r.body.id && !r.body.sobra_de, 'com a sobra já de volta, a mesma pesagem não pergunta mais', r.body);
+    // duas abas (revisor de 7938a2b): a aba B tinha a pergunta da O9960002
+    // aberta; a aba A respondeu "Sim" (acima). O "Não" da B é recusado.
+    imp0 = nImpressas();
+    const nSes = naSessao().length;
+    r = await pesagem('sad-7', 102.5, { confirmar_nova: true, pergunta: perg2 });
+    ok(r.status === 409 && r.body.voltou_sobra_de === 'O9960002' && /já voltou como sobra/.test(r.body.erro || '')
+       && !r.body.sobra_de && nImpressas() === imp0 && naSessao().length === nSes,
+       'duas abas: "Não" depois do "Sim" da outra → recusado ("já voltou como sobra da O9960002"), nada impresso', r.body);
 
-    // 10. cenário do revisor no servidor: O9960003 sai pelo ♻ (aguardando);
-    //     depois O9960004, do mesmo item, acaba pelo ✓. A pergunta é da 3.
+    // 10. cenário do revisor no servidor: O9960003 e O9960005 saem pelo ♻
+    //     (as duas aguardando); depois O9960004, do mesmo item, acaba pelo ✓.
     comBanco(db => {
       const ses2 = criarSessao(db);
       criarAD(db, 'O9960003', 9960003, 'BOB.VER.1,16', 'Verde', 237, ses2);
       criarAD(db, 'O9960004', 9960004, 'BOB.VER.1,16', 'Verde', 236, ses2);
+      criarAD(db, 'O9960005', 9960005, 'BOB.VER.1,16', 'Verde', 240, ses2);
     });
-    await req('POST', '/bobinas/baixa', { id: 'O9960003', destino: 'P2', operador: 'HOZANA', turno: 'A' });
-    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 1, formato: '29x39', refugo: true, operador: 'HOZANA' });
+    const sai = async (id, refugo) => {
+      await req('POST', '/bobinas/baixa', { id, destino: 'P2', operador: 'HOZANA', turno: 'A' });
+      const x = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 1, formato: '29x39', operador: 'HOZANA',
+                                                        ...(refugo ? { refugo: true } : { acabou: true }) });
+      await sleep(20);
+      return x;
+    };
+    r = await sai('O9960003', true);
     ok(r.status === 200 && etq('O9960003').encerrada_motivo === 'refugo', 'O9960003 sai pelo ♻ Sobrou bobina (aguardando)', r.body);
-    await sleep(20);
-    await req('POST', '/bobinas/baixa', { id: 'O9960004', destino: 'P2', operador: 'HOZANA', turno: 'A' });
-    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 2, formato: '29x39', acabou: true, operador: 'HOZANA' });
-    ok(r.status === 200 && etq('O9960004').encerrada_em > etq('O9960003').encerrada_em,
-       'O9960004 acaba pelo ✓ depois', r.body);
+    r = await sai('O9960005', true);
+    ok(r.status === 200 && etq('O9960005').encerrada_motivo === 'refugo', 'O9960005 também sai pelo ♻ (aguardando)', r.body);
+    r = await sai('O9960004', false);
+    ok(r.status === 200 && etq('O9960004').encerrada_em > etq('O9960005').encerrada_em, 'O9960004 acaba pelo ✓ por último', r.body);
     r = await pesagem('sad-6', 102.5);
-    ok(r.status === 409 && r.body.sobra_de === 'O9960003',
-       'pesagem da sobra: pergunta da O9960003 (aguardando), não da O9960004 que saiu por último', r.body);
+    const cands = ((r.body && r.body.candidatas) || []).map(c => c.sobra_de).join();
+    ok(r.status === 409 && cands === 'O9960005,O9960003,O9960004' && r.body.sobra_de === 'O9960005'
+       && r.body.candidatas[0].aguardando === true && r.body.candidatas[2].aguardando === false,
+       '409 leva a LISTA: as duas aguardando (a mais nova primeiro) e depois a que acabou pelo ✓', r.body);
+    // o operador escolhe a mais antiga (O9960003) no botão dela
+    r = await req('POST', '/bobinas/refugo', { id: 'O9960003', peso_bruto: 102.5, sobra_reconhecida: true });
+    ok(r.status === 200 && refugosDe('O9960003').length === 1 && refugosDe('O9960005').length === 0
+       && /"O9960003"/.test(ultimoEPL()), 'botão da O9960003: a sobra vai para ela (não para a O9960005), etiqueta O9960003', r.body);
+    r = await pesagem('sad-8', 102.5);
+    ok(r.status === 409 && r.body.candidatas.map(c => c.sobra_de).join() === 'O9960005,O9960004',
+       'a O9960003 sai da lista; as outras continuam', r.body);
+    // "Não" vendo só uma delas (a lista mudou sem o operador ver) → pergunta de novo
+    r = await pesagem('sad-8', 102.5, { confirmar_nova: true, pergunta: { sobra_de: ['O9960005'], peso_bruto: 102.5 } });
+    ok(r.status === 409 && r.body.candidatas && r.body.candidatas.length === 2,
+       '"Não" sem ter visto a O9960004 na lista: pergunta de novo, com as duas', r.body);
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);
   } finally {

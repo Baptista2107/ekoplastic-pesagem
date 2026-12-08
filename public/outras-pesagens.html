@@ -865,9 +865,10 @@ header {
       <div id="sobra-pergunta" style="font-size:20px; font-weight:800; line-height:1.35; margin-bottom:10px;"></div>
       <div id="sobra-detalhe" style="font-size:15px; line-height:1.45;"></div>
     </div>
+    <!-- um botão por O candidata (só "Sim, é a sobra" quando é uma) -->
+    <div id="sobra-opcoes" style="display:flex; flex-direction:column; gap:8px; margin:12px 0;"></div>
     <div class="modal-acoes" style="flex-wrap:wrap;">
       <button class="btn-modal secundario" id="btn-sobra-nao" onclick="responderSobra('nao')">Não, é bobina nova</button>
-      <button class="btn-modal" id="btn-sobra-sim" onclick="responderSobra('sim')">Sim, é a sobra</button>
     </div>
     <div style="text-align:center; margin-top:10px;">
       <button class="btn-modal secundario" style="min-width:160px;" onclick="responderSobra('cancelar')">Cancelar</button>
@@ -1191,9 +1192,10 @@ function atualizarBotaoImprimir() {
 }
 
 // ─── IMPRIMIR ───
-// confirmarNova (08/12/2026): o operador respondeu "Não, é bobina nova" à
-// pergunta da sobra de AD — o servidor imprime e registra no log.
-async function imprimirEtiqueta(confirmarNova) {
+// pergunta (08/12/2026): o operador respondeu "Não, é bobina nova" à pergunta
+// da sobra de AD — vai com confirmar_nova e a pergunta respondida (as O
+// mostradas e o bruto de então); o servidor confere, imprime e registra no log.
+async function imprimirEtiqueta(pergunta) {
   if (bloqueadoPorBipagem()) return;
   if (!state.itemCodigo) { toast('Selecione o item.', 'error'); return; }
   const ok = await garantirSessaoAberta();
@@ -1210,7 +1212,7 @@ async function imprimirEtiqueta(confirmarNova) {
         item_codigo: state.itemCodigo,
         peso:        state.pesoAtual,
         peso_bruto:  state.pesoBruto || null,
-        ...(confirmarNova === true ? { confirmar_nova: true } : {}),
+        ...(pergunta && pergunta.sobra_de ? { confirmar_nova: true, pergunta } : {}),
       }),
     });
     const d = await r.json();
@@ -1252,51 +1254,64 @@ async function imprimirEtiqueta(confirmarNova) {
 // etiqueta antiga (nada no pedido de compra). Não → imprime como nova
 // (confirmar_nova, fica no log). Cancelar → nada acontece.
 let sobraPendente = null;
+function botoesSobra(on) {
+  document.querySelectorAll('#sobra-opcoes button, #btn-sobra-nao').forEach(b => { b.disabled = !on; });
+}
 function perguntarSobra(d) {
   sobraPendente = d;
   const t = RefugoBobina.textoPerguntaSobra(d);
   document.getElementById('sobra-titulo').textContent = t.titulo;
   document.getElementById('sobra-pergunta').textContent = t.pergunta;
   document.getElementById('sobra-detalhe').textContent = t.detalhe;
-  document.getElementById('btn-sobra-sim').textContent = t.sim;
+  // um botão por O candidata (revisor de 7938a2b); com uma só, "Sim, é a sobra"
+  const box = document.getElementById('sobra-opcoes');
+  box.innerHTML = '';
+  t.opcoes.forEach(o => {
+    const b = document.createElement('button');
+    b.className = 'btn-modal';
+    b.dataset.id = o.id;
+    b.textContent = o.texto;
+    b.onclick = () => responderSobra('sim', o.id);
+    box.appendChild(b);
+  });
   document.getElementById('btn-sobra-nao').textContent = t.nao;
-  document.getElementById('btn-sobra-sim').disabled = false;
-  document.getElementById('btn-sobra-nao').disabled = false;
+  botoesSobra(true);
   document.getElementById('modal-sobra').classList.add('on');
 }
 function fecharSobra() {
   sobraPendente = null;
   document.getElementById('modal-sobra').classList.remove('on');
 }
-async function responderSobra(resp) {
+async function responderSobra(resp, idSobra) {
   const d = sobraPendente;
   if (!d) return;
   // um toque só: o 2º toque (ou o outro botão) não faz nada até a resposta
-  document.getElementById('btn-sobra-sim').disabled = true;
-  document.getElementById('btn-sobra-nao').disabled = true;
+  botoesSobra(false);
   if (resp === 'cancelar') { fecharSobra(); atualizarBotaoImprimir(); return; }
   if (resp === 'nao') {
     fecharSobra();
-    // o mesmo peso da pergunta, senão a etiqueta sairia com outro (revisor 08/12)
+    // o mesmo peso da pergunta, senão a etiqueta sairia com outro (revisor 08/12);
+    // o servidor confere de novo com a pergunta respondida
     if (RefugoBobina.pesoMudou(d, state.pesoBruto || state.pesoAtual, state.balancaEstavel)) {
       toast('O peso na balança mudou desde a pergunta. Espere estabilizar e toque em IMPRIMIR de novo.', 'warn', 7000);
       atualizarBotaoImprimir();
       return;
     }
-    await imprimirEtiqueta(true);
+    await imprimirEtiqueta(RefugoBobina.perguntaRespondida(d));
     return;
   }
+  const id = idSobra || d.sobra_de;
   try {
     const r = await fetch(URL_BASE + '/bobinas/refugo', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: d.sobra_de, peso_bruto: d.peso_bruto, sobra_reconhecida: true }),
+      body: JSON.stringify({ id, peso_bruto: d.peso_bruto, sobra_reconhecida: true }),
     });
     const x = await r.json();
     if (!x.ok && !x.ja_refugo) throw new Error(x.erro || 'Erro');
     fecharSobra();
-    if (x.ja_refugo) toast(`${d.sobra_de} já estava no estoque como sobra — nada foi impresso`, 'info', 6000);
+    if (x.ja_refugo) toast(`${id} já estava no estoque como sobra — nada foi impresso`, 'info', 6000);
     else {
-      toast(`✓ Sobra da ${d.sobra_de} de volta ao estoque · ${x.refugo.peso.toFixed(1)} kg`
+      toast(`✓ Sobra da ${id} de volta ao estoque · ${x.refugo.peso.toFixed(1)} kg`
         + (x.etiqueta_impressa ? ' · etiqueta impressa' : ''), 'success', 6000);
       if (x.etiqueta_impressa === false)
         toast(`⚠ Etiqueta da sobra não saiu (${x.etiqueta_erro || 'impressora'}) — use 🖨 em REFUGO`, 'error', 8000);
@@ -1312,8 +1327,7 @@ async function responderSobra(resp) {
     carregarRefugosHoje();
   } catch(e) {
     toast('Erro: ' + e.message, 'error', 6000);
-    document.getElementById('btn-sobra-sim').disabled = false;
-    document.getElementById('btn-sobra-nao').disabled = false;
+    botoesSobra(true);
   }
 }
 

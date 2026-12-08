@@ -21,7 +21,7 @@ const {
 } = require('../lib/negocio');
 const { enviarBlingIndividualExtrusao } = require('../lib/turnos');
 const { refugoAbertoDe, TARAS_EIXO } = require('../lib/bobinas');
-const { acharSobraAD, JANELA_SOBRA_MS } = require('../lib/sobra-ad');
+const { acharSobrasAD, conferirConfirmacaoNova, JANELA_SOBRA_MS } = require('../lib/sobra-ad');
 const pedidosRetirada = require('../lib/retirada-pedidos');
 const { liberarBagNaRetirada } = require('../lib/enderecamento');
 const { avisarMudanca: avisarMapa } = require('../lib/mapa-vps');
@@ -1123,7 +1123,12 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     // saiu da sacoleira nas últimas 24 h e é maior que esta (lib/sobra-ad.js).
     // Achou → 409 com sobra_de, SEM imprimir: a tela pergunta. "Sim" vai ao
     // REFUGO da etiqueta antiga (/bobinas/refugo, nada no pedido de compra);
-    // "Não" refaz com confirmar_nova:true, que imprime e fica no log.
+    // "Não" refaz com confirmar_nova:true e a PERGUNTA respondida
+    // (pergunta = { sobra_de: [O…], peso_bruto }), conferida aqui
+    // (conferirConfirmacaoNova): se uma O perguntada já voltou como sobra
+    // (outra aba respondeu "Sim") ou o peso mudou, recusa; senão imprime e o
+    // log cita as O perguntadas. Mais de uma candidata → o 409 leva a lista
+    // (candidatas) e a tela mostra um botão por O.
     // A repetição de um envio que já imprimiu (mesmo clientToken) não pergunta:
     // devolve a etiqueta de antes, como sempre.
     if (item.categoria === 'BOBINA_AD' && !idempotenciaGet(body.clientToken)) {
@@ -1133,15 +1138,36 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
           WHERE tipo = 'outras' AND material_key = 'BOBINA_AD' AND sku = ? AND status = 'consumida'
             AND encerrada_em >= ?`).all(body.item_codigo, desde)
         .map(e => ({ ...e, refugo_aberto: !!refugoAbertoDe(e.id) }));
-      const sobra = acharSobraAD(candidatas, { sku: body.item_codigo, peso: pesoItem }, new Date());
-      if (sobra && body.confirmar_nova === true) {
-        logW('outras', `Bobina AD NOVA ${body.item_codigo} de ${pesoItem} kg pesada com a ${sobra.sobra_de} `
-          + `(${sobra.peso} kg, saiu da ${sobra.maquina || '—'} em ${sobra.encerrada_em}) parecida: o operador confirmou que é bobina nova`);
-      } else if (sobra) {
-        logI('outras', `Bobina AD ${body.item_codigo} de ${pesoItem} kg parece a sobra da ${sobra.sobra_de}: perguntando antes de imprimir`);
-        return jsonErr(res, 409, `Parece a sobra da ${sobra.sobra_de} (${sobra.peso} kg), que saiu da ${sobra.maquina || 'sacoleira'}. `
+      const sobras = acharSobrasAD(candidatas, { sku: body.item_codigo, peso: pesoItem }, new Date());
+      let confirmada = false;
+      if (body.confirmar_nova === true && (sobras.length || body.pergunta)) {
+        const prob = conferirConfirmacaoNova(body.pergunta, brutoItem, sobras, id => refugoAbertoDe(id));
+        if (prob && prob.motivo === 'ja_voltou') {
+          logW('outras', `Bobina AD NOVA ${body.item_codigo} de ${pesoItem} kg RECUSADA: a ${prob.sobra_de} perguntada já voltou como sobra`);
+          return jsonErr(res, 409, `A ${prob.sobra_de} já voltou como sobra (${prob.peso_sobra.toFixed(1)} kg) por outro toque ou aparelho. `
+            + 'Nada foi impresso. Se esta é outra bobina, tire da balança e pese de novo.',
+            { voltou_sobra_de: prob.sobra_de, peso_sobra: prob.peso_sobra });
+        }
+        if (prob && prob.motivo === 'peso_mudou') {
+          return jsonErr(res, 409, `O peso mudou desde a pergunta (${prob.peso_bruto_pergunta} → ${prob.peso_bruto} kg na balança). `
+            + 'Nada foi impresso. Espere estabilizar e imprima de novo.', { peso_mudou: true, ...prob });
+        }
+        confirmada = !prob;   // sem_pergunta / candidata_nova → pergunta de novo
+        if (confirmada) {
+          const ids = body.pergunta.sobra_de.map(x => String(x).toUpperCase());
+          logW('outras', `Bobina AD NOVA ${body.item_codigo} de ${pesoItem} kg (bruto ${brutoItem}) pesada com ${ids.join(', ')} `
+            + `perguntada(s) como sobra: o operador confirmou que é bobina nova`);
+        }
+      }
+      if (sobras.length && !confirmada) {
+        const { aguardando, ...primeira } = sobras[0];
+        const ids = sobras.map(s => s.sobra_de).join(', ');
+        logI('outras', `Bobina AD ${body.item_codigo} de ${pesoItem} kg parece a sobra de ${ids}: perguntando antes de imprimir`);
+        return jsonErr(res, 409, (sobras.length > 1
+          ? `Parece a sobra de uma destas: ${ids}. `
+          : `Parece a sobra da ${primeira.sobra_de} (${primeira.peso} kg), que saiu da ${primeira.maquina || 'sacoleira'}. `)
           + 'Confirme na tela se é a sobra ou bobina nova.',
-          { ...sobra, peso_liquido: pesoItem, peso_bruto: brutoItem, tara: taraItem });
+          { ...primeira, candidatas: sobras, peso_liquido: pesoItem, peso_bruto: brutoItem, tara: taraItem });
       }
     }
 

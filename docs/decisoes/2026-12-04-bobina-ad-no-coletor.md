@@ -66,14 +66,21 @@ Antes de imprimir uma bobina AD em Outras pesagens, o servidor procura uma AD qu
 - a sobra dela ainda não voltou;
 - o peso novo fica entre 20 kg e o peso original menos 1 kg.
 
-Se houver mais de uma, a que está **aguardando repesagem** (saiu pelo ♻) vem antes da que só acabou pelo ✓. Dentro do mesmo grupo, vale a que saiu por último. Sem essa ordem, uma AD que acabou depois roubava a pergunta e a que esperava repesagem ficava pendurada (achado do revisor, ajustado em 08/12). Achando, **não imprime** e a tela pergunta: "É a sobra da O… (X kg, saiu da P2 às HH:MM)?"
-- **Sim, é a sobra:** a sobra volta pelo REFUGO da etiqueta antiga. Nada entra na pesagem nem no pedido de compra.
-- **Não, é bobina nova:** imprime normal, e o log guarda que o operador confirmou.
+Com uma só, **não imprime** e a tela pergunta: "É a sobra da O… (X kg, saiu da P2 às HH:MM)?"
+
+Com mais de uma, a tela pergunta "de qual destas?" e mostra **um botão por O**, com máquina, hora que saiu e peso original. Primeiro vêm as que estão **aguardando repesagem** (saíram pelo ♻), depois as que só acabaram pelo ✓. Em cada grupo, a que saiu por último vem antes. Antes a pergunta apontava só uma: com duas aguardando, a sobra da mais antiga ia para a O errada e saía a etiqueta errada (achado do revisor, 08/12).
+
+- **Sim / botão da O:** a sobra volta pelo REFUGO dessa etiqueta. Nada entra na pesagem nem no pedido de compra.
+- **Não, é bobina nova:** a tela manda junto as O que foram perguntadas e o peso bruto da pergunta. O servidor confere antes de imprimir:
+  - se uma dessas O já voltou como sobra nesse meio-tempo, recusa ("já voltou como sobra"). É o caso de duas abas: uma respondeu Sim, a outra Não, e a mesma bobina viraria sobra e compra nova;
+  - se o peso não é o da pergunta, recusa;
+  - se apareceu O nova que o operador não viu, ou a tela é velha e não mandou a pergunta, pergunta de novo.
+  Passando, imprime, e o log cita as O perguntadas.
 - **Cancelar:** nada acontece.
 
 Escolhido sem perguntar (dá para mudar): a janela de 24 h e a folga de 1 kg.
 
-Testes: `testes/sobra-ad.js` (60 verificações, pela API e a regra no Node) e `testes/navegador/sobra_ad_tela.py` (Mini PC 1366×768 e TC60 360×690). Os dois ficam vermelhos no código de antes.
+Testes: `testes/sobra-ad.js` (75 verificações, pela API e a regra no Node) e `testes/navegador/sobra_ad_tela.py` (Mini PC 1366×768 e TC60 360×690). Os dois ficam vermelhos no código de antes.
 
 ## O que NÃO foi feito
 
