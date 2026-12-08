@@ -1129,7 +1129,7 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     if (item.categoria === 'BOBINA_AD' && !idempotenciaGet(body.clientToken)) {
       const desde = new Date(Date.now() - JANELA_SOBRA_MS).toISOString();
       const candidatas = db.prepare(
-        `SELECT id, tipo, material_key, sku, status, encerrada_em, peso, destino FROM etiquetas
+        `SELECT id, tipo, material_key, sku, status, encerrada_em, encerrada_motivo, peso, destino FROM etiquetas
           WHERE tipo = 'outras' AND material_key = 'BOBINA_AD' AND sku = ? AND status = 'consumida'
             AND encerrada_em >= ?`).all(body.item_codigo, desde)
         .map(e => ({ ...e, refugo_aberto: !!refugoAbertoDe(e.id) }));

@@ -168,6 +168,14 @@ async function p(maq) {
   s8 = acharSobraAD([cand('O1', { encerrada_em: ha(5) }), cand('O2', { encerrada_em: ha(1) }), cand('O3', { encerrada_em: ha(3) })],
                     nova(150), agora);
   ok(s8 && s8.sobra_de === 'O2', 'regra: várias → a que saiu por último (O2)', s8);
+  // cenário do revisor: O1 saiu pelo ♻ às 08:00 (aguardando), O2 acabou pelo ✓ às 14:00
+  s8 = acharSobraAD([cand('O1', { encerrada_em: ha(7), encerrada_motivo: 'refugo' }),
+                     cand('O2', { encerrada_em: ha(1), encerrada_motivo: 'troca' })], nova(150), agora);
+  ok(s8 && s8.sobra_de === 'O1', 'regra: a aguardando repesagem (O1, ♻ há 7 h) vem antes da que acabou pelo ✓ (O2, há 1 h)', s8);
+  s8 = acharSobraAD([cand('O1', { encerrada_em: ha(7), encerrada_motivo: 'refugo' }),
+                     cand('O3', { encerrada_em: ha(3), encerrada_motivo: 'refugo' }),
+                     cand('O2', { encerrada_em: ha(1), encerrada_motivo: 'finalizada' })], nova(150), agora);
+  ok(s8 && s8.sobra_de === 'O3', 'regra: entre as aguardando, a que saiu por último (O3)', s8);
   ok(acharSobraAD(null, nova(150), agora) === null && acharSobraAD([], nova(150), agora) === null
      && acharSobraAD([cand('O1')], { sku: 'BOB.PT.1,52', peso: 'x' }, agora) === null,
      'regra: sem candidata ou peso ilegível → null');
@@ -354,6 +362,25 @@ async function p(maq) {
        (logTxt().match(/[^\n]*SOBRA AD: O9960002[^\n]*/g) || []));
     r = await pesagem('sad-5', 102.5);
     ok(r.status === 200 && r.body.id && !r.body.sobra_de, 'com a sobra já de volta, a mesma pesagem não pergunta mais', r.body);
+
+    // 10. cenário do revisor no servidor: O9960003 sai pelo ♻ (aguardando);
+    //     depois O9960004, do mesmo item, acaba pelo ✓. A pergunta é da 3.
+    comBanco(db => {
+      const ses2 = criarSessao(db);
+      criarAD(db, 'O9960003', 9960003, 'BOB.VER.1,16', 'Verde', 237, ses2);
+      criarAD(db, 'O9960004', 9960004, 'BOB.VER.1,16', 'Verde', 236, ses2);
+    });
+    await req('POST', '/bobinas/baixa', { id: 'O9960003', destino: 'P2', operador: 'HOZANA', turno: 'A' });
+    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 1, formato: '29x39', refugo: true, operador: 'HOZANA' });
+    ok(r.status === 200 && etq('O9960003').encerrada_motivo === 'refugo', 'O9960003 sai pelo ♻ Sobrou bobina (aguardando)', r.body);
+    await sleep(20);
+    await req('POST', '/bobinas/baixa', { id: 'O9960004', destino: 'P2', operador: 'HOZANA', turno: 'A' });
+    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 2, formato: '29x39', acabou: true, operador: 'HOZANA' });
+    ok(r.status === 200 && etq('O9960004').encerrada_em > etq('O9960003').encerrada_em,
+       'O9960004 acaba pelo ✓ depois', r.body);
+    r = await pesagem('sad-6', 102.5);
+    ok(r.status === 409 && r.body.sobra_de === 'O9960003',
+       'pesagem da sobra: pergunta da O9960003 (aguardando), não da O9960004 que saiu por último', r.body);
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);
   } finally {

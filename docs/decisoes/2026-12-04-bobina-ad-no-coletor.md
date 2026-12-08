@@ -66,14 +66,14 @@ Antes de imprimir uma bobina AD em Outras pesagens, o servidor procura uma AD qu
 - a sobra dela ainda não voltou;
 - o peso novo fica entre 20 kg e o peso original menos 1 kg.
 
-Se houver mais de uma, vale a que saiu por último. Achando, **não imprime** e a tela pergunta: "É a sobra da O… (X kg, saiu da P2 às HH:MM)?"
+Se houver mais de uma, a que está **aguardando repesagem** (saiu pelo ♻) vem antes da que só acabou pelo ✓. Dentro do mesmo grupo, vale a que saiu por último. Sem essa ordem, uma AD que acabou depois roubava a pergunta e a que esperava repesagem ficava pendurada (achado do revisor, ajustado em 08/12). Achando, **não imprime** e a tela pergunta: "É a sobra da O… (X kg, saiu da P2 às HH:MM)?"
 - **Sim, é a sobra:** a sobra volta pelo REFUGO da etiqueta antiga. Nada entra na pesagem nem no pedido de compra.
 - **Não, é bobina nova:** imprime normal, e o log guarda que o operador confirmou.
 - **Cancelar:** nada acontece.
 
-Escolhido sem perguntar (dá para mudar): a janela de 24 h, a folga de 1 kg e a regra de valer a que saiu por último.
+Escolhido sem perguntar (dá para mudar): a janela de 24 h e a folga de 1 kg.
 
-Testes: `testes/sobra-ad.js` (53 verificações, pela API e a regra no Node) e `testes/navegador/sobra_ad_tela.py` (Mini PC 1366×768 e TC60 360×690). Os dois ficam vermelhos no código de antes.
+Testes: `testes/sobra-ad.js` (60 verificações, pela API e a regra no Node) e `testes/navegador/sobra_ad_tela.py` (Mini PC 1366×768 e TC60 360×690). Os dois ficam vermelhos no código de antes.
 
 ## O que NÃO foi feito
 
