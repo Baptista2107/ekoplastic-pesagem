@@ -856,6 +856,25 @@ header {
   </div>
 </div>
 
+<!-- Sobra de AD pesada como bobina nova (08/12/2026, Gustavo): o servidor
+     reconhece (409 sobra_de) e a tela pergunta antes de imprimir. -->
+<div class="modal-overlay" id="modal-sobra">
+  <div class="modal" style="border-color: var(--warn); max-width: 560px;">
+    <div class="modal-titulo" id="sobra-titulo">É a sobra?</div>
+    <div class="modal-corpo">
+      <div id="sobra-pergunta" style="font-size:20px; font-weight:800; line-height:1.35; margin-bottom:10px;"></div>
+      <div id="sobra-detalhe" style="font-size:15px; line-height:1.45;"></div>
+    </div>
+    <div class="modal-acoes" style="flex-wrap:wrap;">
+      <button class="btn-modal secundario" id="btn-sobra-nao" onclick="responderSobra('nao')">Não, é bobina nova</button>
+      <button class="btn-modal" id="btn-sobra-sim" onclick="responderSobra('sim')">Sim, é a sobra</button>
+    </div>
+    <div style="text-align:center; margin-top:10px;">
+      <button class="btn-modal secundario" style="min-width:160px;" onclick="responderSobra('cancelar')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Bobina recuperada (21/10/2026, Vinicius): achada sem etiqueta e sem como
      saber a origem. Ganha número E novo, sem operador/máquina, só para voltar
      ao estoque de bobinas. Não é produção e não vai ao Bling. -->
@@ -1172,7 +1191,9 @@ function atualizarBotaoImprimir() {
 }
 
 // ─── IMPRIMIR ───
-async function imprimirEtiqueta() {
+// confirmarNova (08/12/2026): o operador respondeu "Não, é bobina nova" à
+// pergunta da sobra de AD — o servidor imprime e registra no log.
+async function imprimirEtiqueta(confirmarNova) {
   if (bloqueadoPorBipagem()) return;
   if (!state.itemCodigo) { toast('Selecione o item.', 'error'); return; }
   const ok = await garantirSessaoAberta();
@@ -1189,9 +1210,13 @@ async function imprimirEtiqueta() {
         item_codigo: state.itemCodigo,
         peso:        state.pesoAtual,
         peso_bruto:  state.pesoBruto || null,
+        ...(confirmarNova === true ? { confirmar_nova: true } : {}),
       }),
     });
     const d = await r.json();
+    // Bobina AD que parece a sobra de uma que saiu da sacoleira: nada foi
+    // impresso; pergunta (o botão fica parado até a resposta).
+    if (!d.ok && d.sobra_de) { perguntarSobra(d); return; }
     if (!d.ok) throw new Error(d.erro || 'Falha na impressão');
     state.tokenPendente = null;
     // o que o servidor GRAVOU (numa repetição é a etiqueta de antes), não o que está na tela
@@ -1218,6 +1243,67 @@ async function imprimirEtiqueta() {
   } catch(e) {
     toast('Erro ao imprimir: ' + e.message, 'error');
     btn.disabled = false;
+  }
+}
+
+// ─── SOBRA DE AD PESADA COMO BOBINA NOVA (08/12/2026, Gustavo) ───
+// O servidor achou uma AD do mesmo item que saiu da sacoleira há pouco e é
+// maior que esta (lib/sobra-ad.js). Sim → a sobra volta pelo REFUGO com a
+// etiqueta antiga (nada no pedido de compra). Não → imprime como nova
+// (confirmar_nova, fica no log). Cancelar → nada acontece.
+let sobraPendente = null;
+function perguntarSobra(d) {
+  sobraPendente = d;
+  const t = RefugoBobina.textoPerguntaSobra(d);
+  document.getElementById('sobra-titulo').textContent = t.titulo;
+  document.getElementById('sobra-pergunta').textContent = t.pergunta;
+  document.getElementById('sobra-detalhe').textContent = t.detalhe;
+  document.getElementById('btn-sobra-sim').textContent = t.sim;
+  document.getElementById('btn-sobra-nao').textContent = t.nao;
+  document.getElementById('btn-sobra-sim').disabled = false;
+  document.getElementById('btn-sobra-nao').disabled = false;
+  document.getElementById('modal-sobra').classList.add('on');
+}
+function fecharSobra() {
+  sobraPendente = null;
+  document.getElementById('modal-sobra').classList.remove('on');
+}
+async function responderSobra(resp) {
+  const d = sobraPendente;
+  if (!d) return;
+  // um toque só: o 2º toque (ou o outro botão) não faz nada até a resposta
+  document.getElementById('btn-sobra-sim').disabled = true;
+  document.getElementById('btn-sobra-nao').disabled = true;
+  if (resp === 'cancelar') { fecharSobra(); atualizarBotaoImprimir(); return; }
+  if (resp === 'nao') { fecharSobra(); await imprimirEtiqueta(true); return; }
+  try {
+    const r = await fetch(URL_BASE + '/bobinas/refugo', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: d.sobra_de, peso_bruto: d.peso_bruto, sobra_reconhecida: true }),
+    });
+    const x = await r.json();
+    if (!x.ok && !x.ja_refugo) throw new Error(x.erro || 'Erro');
+    fecharSobra();
+    if (x.ja_refugo) toast(`${d.sobra_de} já estava no estoque como sobra — nada foi impresso`, 'info', 6000);
+    else {
+      toast(`✓ Sobra da ${d.sobra_de} de volta ao estoque · ${x.refugo.peso.toFixed(1)} kg`
+        + (x.etiqueta_impressa ? ' · etiqueta impressa' : ''), 'success', 6000);
+      if (x.etiqueta_impressa === false)
+        toast(`⚠ Etiqueta da sobra não saiu (${x.etiqueta_erro || 'impressora'}) — use 🖨 em REFUGO`, 'error', 8000);
+    }
+    // nenhuma etiqueta nova nesta pesagem: o token não serve mais
+    state.tokenPendente = null;
+    state.aguardandoZero = true;
+    setTimeout(() => {
+      state.pesoBruto = 0; state.pesoAtual = 0;
+      document.getElementById('peso-val').textContent = '0.0';
+      atualizarBotaoImprimir(); atualizarPreview();
+    }, 800);
+    carregarRefugosHoje();
+  } catch(e) {
+    toast('Erro: ' + e.message, 'error', 6000);
+    document.getElementById('btn-sobra-sim').disabled = false;
+    document.getElementById('btn-sobra-nao').disabled = false;
   }
 }
 

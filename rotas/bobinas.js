@@ -689,7 +689,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
       db.prepare(`UPDATE etiquetas SET alterado_em = ? WHERE id = ?`).run(agora, bid);   // reexporta à VPS
     })();
     logI('bobinas', `${ad ? 'SOBRA AD' : 'REFUGO'}: ${bid} (${e.cor} ${e.tipo_bobina} ${e.largura}, ${Number(e.peso).toFixed(1)} kg) voltou da `
-      + `Sacoleira ${e.destino} com ${liq.toFixed(1)} kg (bruto ${bruto} − ${ad ? 'tubete' : 'eixo'} ${tara})${operador ? ' por ' + operador : ''}`);
+      + `Sacoleira ${e.destino} com ${liq.toFixed(1)} kg (bruto ${bruto} − ${ad ? 'tubete' : 'eixo'} ${tara})${operador ? ' por ' + operador : ''}`
+      // pesada como bobina nova em Outras pesagens e reconhecida como sobra (lib/sobra-ad.js)
+      + (body.sobra_reconhecida === true ? ' · reconhecida na pesagem de bobina AD nova' : ''));
     const resp = { id: Number(r.lastInsertRowid), etiqueta_id: bid, peso: liq, peso_bruto: bruto, tara,
                    pesado_em: agora, destino_antes: e.destino,
                    bobina: { cor: e.cor, tipo_bobina: e.tipo_bobina, largura: e.largura, peso: e.peso, fardos: e.fardos } };

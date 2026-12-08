@@ -20,7 +20,8 @@ const {
   materiaisPorSacos, mensagemProdutoTrocado, paSku, paSkuMilheiro, proximoSeqSessao, substituicaoAtiva,
 } = require('../lib/negocio');
 const { enviarBlingIndividualExtrusao } = require('../lib/turnos');
-const { TARAS_EIXO } = require('../lib/bobinas');
+const { refugoAbertoDe, TARAS_EIXO } = require('../lib/bobinas');
+const { acharSobraAD, JANELA_SOBRA_MS } = require('../lib/sobra-ad');
 const pedidosRetirada = require('../lib/retirada-pedidos');
 const { liberarBagNaRetirada } = require('../lib/enderecamento');
 const { avisarMudanca: avisarMapa } = require('../lib/mapa-vps');
@@ -1111,6 +1112,33 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
         return jsonErr(res, 400, `Balança ${brutoItem} kg − tubete ${item.tubete} kg = ${pesoItem} kg: abaixo de ${OUTRAS_BOBINA_MIN_KG} kg não é bobina. Confira a balança.`);
       if (pesoItem > OUTRAS_BOBINA_MAX_KG)
         return jsonErr(res, 400, `${pesoItem} kg passa de ${OUTRAS_BOBINA_MAX_KG.toLocaleString('pt-BR')} kg: confira o peso digitado.`);
+    }
+
+    // SOBRA DA AD PESADA COMO BOBINA NOVA (08/12/2026, Gustavo: o sistema tem
+    // de "identificar isso"). Antes de imprimir, procura a AD do mesmo item que
+    // saiu da sacoleira nas últimas 24 h e é maior que esta (lib/sobra-ad.js).
+    // Achou → 409 com sobra_de, SEM imprimir: a tela pergunta. "Sim" vai ao
+    // REFUGO da etiqueta antiga (/bobinas/refugo, nada no pedido de compra);
+    // "Não" refaz com confirmar_nova:true, que imprime e fica no log.
+    // A repetição de um envio que já imprimiu (mesmo clientToken) não pergunta:
+    // devolve a etiqueta de antes, como sempre.
+    if (item.categoria === 'BOBINA_AD' && !idempotenciaGet(body.clientToken)) {
+      const desde = new Date(Date.now() - JANELA_SOBRA_MS).toISOString();
+      const candidatas = db.prepare(
+        `SELECT id, tipo, material_key, sku, status, encerrada_em, peso, destino FROM etiquetas
+          WHERE tipo = 'outras' AND material_key = 'BOBINA_AD' AND sku = ? AND status = 'consumida'
+            AND encerrada_em >= ?`).all(body.item_codigo, desde)
+        .map(e => ({ ...e, refugo_aberto: !!refugoAbertoDe(e.id) }));
+      const sobra = acharSobraAD(candidatas, { sku: body.item_codigo, peso: pesoItem }, new Date());
+      if (sobra && body.confirmar_nova === true) {
+        logW('outras', `Bobina AD NOVA ${body.item_codigo} de ${pesoItem} kg pesada com a ${sobra.sobra_de} `
+          + `(${sobra.peso} kg, saiu da ${sobra.maquina || '—'} em ${sobra.encerrada_em}) parecida: o operador confirmou que é bobina nova`);
+      } else if (sobra) {
+        logI('outras', `Bobina AD ${body.item_codigo} de ${pesoItem} kg parece a sobra da ${sobra.sobra_de}: perguntando antes de imprimir`);
+        return jsonErr(res, 409, `Parece a sobra da ${sobra.sobra_de} (${sobra.peso} kg), que saiu da ${sobra.maquina || 'sacoleira'}. `
+          + 'Confirme na tela se é a sobra ou bobina nova.',
+          { ...sobra, peso_liquido: pesoItem, peso_bruto: brutoItem, tara: taraItem });
+      }
     }
 
     return imprimirEPersistirEtiqueta({

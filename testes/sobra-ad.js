@@ -20,6 +20,18 @@
 //   7. a bobina E segue igual: eixo pela largura, sem mínimo de 20 kg,
 //      etiqueta da extrusão com tarja REFUGO
 //
+//  E a parte (b), "identificar" a sobra pesada como bobina AD nova:
+//   8. a regra pura (lib/sobra-ad.js): mesmo sku, consumida, saiu da
+//      sacoleira nas últimas 24 h, sem refugo aberto, 20 kg ≤ novo < orig − 1;
+//      várias → a que saiu por último; e o texto da pergunta
+//      (public/refugo-bobina.js)
+//   9. no servidor: a pesagem da sobra dá 409 sobra_de SEM imprimir nem
+//      gravar etiqueta (2x seguidas, igual); outro item e peso no limite
+//      imprimem normal; "Não, é nova" imprime e fica no log (repetir o mesmo
+//      envio não imprime outra); "Sim" volta a sobra pela etiqueta antiga,
+//      fora da sessão (o 2º toque não grava outro refugo); depois disso a
+//      mesma pesagem não pergunta mais
+//
 //  Como rodar:   node testes/sobra-ad.js
 // ════════════════════════════════════════════════════════════════════
 const { spawn } = require('node:child_process');
@@ -29,6 +41,7 @@ const path = require('node:path');
 const os   = require('node:os');
 
 const RB = require('../public/refugo-bobina.js');
+const { acharSobraAD } = require('../lib/sobra-ad.js');
 
 const ROOT = path.join(__dirname, '..');
 const PORT = 13968, PORT_CB = 18968, PORT_HTTPS = 14968;
@@ -128,6 +141,45 @@ async function p(maq) {
      && RB.linhaBobina(bE) === 'Peso na extrusão: 480.0 kg · saiu da Sacoleira P1 · 1 fardo(s)',
      'janela: AD em milheiros sem "extrusão"; texto da E igual ao de antes', [RB.linhaBobina(bAD), RB.linhaBobina(bE)]);
 
+  // 8. regra pura da sobra pesada como bobina nova
+  const agora = new Date('2026-12-08T18:00:00Z');
+  const ha = h => new Date(agora.getTime() - h * 3600e3).toISOString();
+  const cand = (id, o) => ({ id, tipo: 'outras', material_key: 'BOBINA_AD', sku: 'BOB.PT.1,52', status: 'consumida',
+                             encerrada_em: ha(2), peso: 296.7, destino: 'P2', refugo_aberto: false, ...o });
+  const nova = peso => ({ sku: 'BOB.PT.1,52', peso });
+  let s8 = acharSobraAD([cand('O1')], nova(150), agora);
+  ok(s8 && s8.sobra_de === 'O1' && s8.peso === 296.7 && s8.maquina === 'P2' && s8.encerrada_em === ha(2),
+     'regra: AD do mesmo item que saiu há 2 h, 150 kg < 296,7 → sobra da O1', s8);
+  ok(acharSobraAD([cand('O1')], nova(295.7), agora) === null && acharSobraAD([cand('O1')], nova(295.6), agora) !== null,
+     'regra: precisa ser menor que o original − 1 kg (295,7 não, 295,6 sim)');
+  ok(acharSobraAD([cand('O1')], nova(19.9), agora) === null && acharSobraAD([cand('O1')], nova(20), agora) !== null,
+     'regra: abaixo de 20 kg não é bobina, 20 kg é');
+  ok(acharSobraAD([cand('O1', { sku: 'BOB.PT.1,16' })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { status: 'bipada' })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { refugo_aberto: true })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { encerrada_em: null })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { tipo: 'extrusao' })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { material_key: 'APARA' })], nova(150), agora) === null,
+     'regra: outro item, em estoque, sobra já de volta, montada, E ou apara → não pergunta');
+  ok(acharSobraAD([cand('O1', { encerrada_em: ha(24.01) })], nova(150), agora) === null
+     && acharSobraAD([cand('O1', { encerrada_em: ha(23.99) })], nova(150), agora) !== null
+     && acharSobraAD([cand('O1', { encerrada_em: ha(-1) })], nova(150), agora) === null,
+     'regra: só o que saiu nas últimas 24 h (nem depois de agora)');
+  s8 = acharSobraAD([cand('O1', { encerrada_em: ha(5) }), cand('O2', { encerrada_em: ha(1) }), cand('O3', { encerrada_em: ha(3) })],
+                    nova(150), agora);
+  ok(s8 && s8.sobra_de === 'O2', 'regra: várias → a que saiu por último (O2)', s8);
+  ok(acharSobraAD(null, nova(150), agora) === null && acharSobraAD([], nova(150), agora) === null
+     && acharSobraAD([cand('O1')], { sku: 'BOB.PT.1,52', peso: 'x' }, agora) === null,
+     'regra: sem candidata ou peso ilegível → null');
+  const tp = RB.textoPerguntaSobra({ sobra_de: 'O0000123', peso: 296.7, maquina: 'P2', encerrada_em: '2026-12-08T17:05:00Z',
+                                     peso_liquido: 150 }, agora);
+  ok(tp.pergunta === 'É a sobra da O0000123 (296,7 kg, saiu da P2 às 14:05)?' && tp.sim === 'Sim, é a sobra'
+     && tp.nao === 'Não, é bobina nova' && /150,0 kg/.test(tp.detalhe),
+     'texto: "É a sobra da O0000123 (296,7 kg, saiu da P2 às 14:05)?" com hora da fábrica', tp);
+  const tpOntem = RB.textoPerguntaSobra({ sobra_de: 'O1', peso: 300, maquina: 'P2', encerrada_em: '2026-12-07T23:30:00Z',
+                                         peso_liquido: 40 }, agora);
+  ok(/saiu da P2 em 07\/12 às 20:30\)\?$/.test(tpOntem.pergunta), 'texto: saída de ontem leva o dia', tpOntem.pergunta);
+
   if (!await subir()) { console.log('Servidor de teste não subiu.'); process.exit(1); }
   try {
     comBanco(db => {
@@ -225,6 +277,73 @@ async function p(maq) {
     const eplE = ultimoEPL();
     ok(/TIPO DA BOBINA/.test(eplE) && /" REFUGO "/.test(eplE) && /"E9960001"/.test(eplE) && !/ALTA DENSIDADE/.test(eplE),
        'etiqueta da E: layout da extrusão com tarja REFUGO', eplE.slice(0, 600));
+
+    // 9. sobra pesada como bobina AD nova
+    let sesAb;
+    comBanco(db => {
+      criarAD(db, 'O9960002', 9960002, 'BOB.VER.1,16', 'Verde', 237, criarSessao(db));
+      sesAb = Number(db.prepare(`INSERT INTO sessoes (tipo, inicio, fornecedor) VALUES ('outras', ?, 'IKATUPLAST')`)
+        .run(new Date().toISOString()).lastInsertRowid);
+    });
+    const nImpressas = () => { const d = path.join(TMP_LOGS, 'print-simulado'); return fs.existsSync(d) ? fs.readdirSync(d).length : 0; };
+    const naSessao = () => comBanco(db => db.prepare(`SELECT id, sku, peso FROM etiquetas WHERE sessao_id = ? ORDER BY id`).all(sesAb));
+    const logTxt = () => fs.readdirSync(TMP_LOGS).filter(f => f.endsWith('.log'))
+      .map(f => fs.readFileSync(path.join(TMP_LOGS, f), 'utf8')).join('\n');
+    r = await req('POST', '/bobinas/baixa', { id: 'O9960002', destino: 'P2', operador: 'HOZANA', turno: 'A' });
+    ok(r.status === 200, 'AD 1,16 (237 kg) montada na P2', r.body);
+    // o operador tocou ✓ Bobina finalizou, mas sobrou bobina
+    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 2, formato: '29x39', acabou: true, operador: 'HOZANA' });
+    ok(r.status === 200 && etq('O9960002').encerrada_motivo === 'troca', 'AD 1,16 sai pelo ✓ Bobina finalizou', r.body);
+    let imp0 = nImpressas();
+    const pesagem = (tok, bruto, extra) => req('POST', '/etiquetas/outras',
+      { sessao_id: sesAb, item_codigo: 'BOB.VER.1,16', peso: bruto, peso_bruto: bruto, clientToken: tok, ...(extra || {}) });
+    r = await pesagem('sad-1', 102.5);
+    ok(r.status === 409 && r.body.sobra_de === 'O9960002' && r.body.peso === 237 && r.body.maquina === 'P2'
+       && r.body.encerrada_em === etq('O9960002').encerrada_em && r.body.peso_liquido === 100 && r.body.peso_bruto === 102.5,
+       'pesagem de 102,5 − tubete 2,5 = 100 kg: 409 "sobra da O9960002" (237 kg, P2)', r.body);
+    ok(nImpressas() === imp0 && naSessao().length === 0, 'nada impresso, nenhuma etiqueta na sessão', { imp: nImpressas() - imp0, s: naSessao() });
+    r = await pesagem('sad-1', 102.5);
+    ok(r.status === 409 && r.body.sobra_de === 'O9960002' && nImpressas() === imp0 && naSessao().length === 0,
+       '2ª vez seguida: a mesma pergunta, ainda nada impresso', r.body);
+    r = await pesagem('sad-2', 235.5);   // 233 kg ≥ 237 − 1? não: 233 < 236 → pergunta
+    ok(r.status === 409, '233 kg (< 237 − 1) também pergunta', r.body);
+    r = await pesagem('sad-3', 238.5);   // 236 kg = 237 − 1 → bobina inteira, imprime
+    ok(r.status === 200 && r.body.id && !r.body.sobra_de && naSessao().length === 1,
+       '236 kg (= 237 − 1, bobina inteira): imprime normal', r.body);
+    r = await req('POST', '/etiquetas/outras', { sessao_id: sesAb, item_codigo: 'BOB.PT.1,16', peso: 102.5, peso_bruto: 102.5, clientToken: 'sad-4' });
+    ok(r.status === 200 && r.body.id && naSessao().length === 2, 'mesmo peso de outro item (Preta 1,16): imprime normal', r.body);
+
+    // "Não, é bobina nova"
+    imp0 = nImpressas();
+    r = await pesagem('sad-1', 102.5, { confirmar_nova: true });
+    const novaId = r.body && r.body.id;
+    ok(r.status === 200 && novaId && naSessao().some(x => x.id === novaId && x.peso === 100) && nImpressas() === imp0 + 1,
+       '"Não, é bobina nova": imprime a O nova de 100 kg na sessão', r.body);
+    ok(/Bobina AD NOVA BOB\.VER\.1,16 de 100 kg pesada com a O9960002 .*o operador confirmou que é bobina nova/.test(logTxt()),
+       'log: registrou que o operador confirmou bobina nova com a O9960002 parecida',
+       (logTxt().match(/[^\n]*O9960002[^\n]*/g) || []).slice(-3));
+    r = await pesagem('sad-1', 102.5);
+    ok(r.status === 200 && r.body.idempotente === true && r.body.id === novaId && nImpressas() === imp0 + 1,
+       'o mesmo envio de novo (rede/toque duplo): devolve a mesma O, sem pergunta e sem imprimir outra', r.body);
+    comBanco(db => db.prepare(`UPDATE etiquetas SET status = 'cancelada' WHERE id = ?`).run(novaId));
+
+    // "Sim, é a sobra"
+    const antesSessao = naSessao().length;
+    imp0 = nImpressas();
+    const [s1, s2] = await Promise.all([
+      req('POST', '/bobinas/refugo', { id: 'O9960002', peso_bruto: 102.5, sobra_reconhecida: true }),
+      req('POST', '/bobinas/refugo', { id: 'O9960002', peso_bruto: 102.5, sobra_reconhecida: true }),
+    ]);
+    const sOk = [s1, s2].find(x => x.status === 200), sDup = [s1, s2].find(x => x.status !== 200);
+    ok(sOk && sOk.body.refugo.peso === 100 && sOk.body.refugo.tara === 2.5 && sDup && sDup.body.ja_refugo === true
+       && refugosDe('O9960002').length === 1,
+       '"Sim, é a sobra" (2 toques): UM refugo de 100 kg (102,5 − tubete 2,5) na O9960002', [s1, s2]);
+    ok(naSessao().length === antesSessao && nImpressas() === imp0 + 1 && /"O9960002"/.test(ultimoEPL()) && /" SOBRA "/.test(ultimoEPL()),
+       'a sobra não entra na sessão (pedido de compra); sai só a etiqueta O9960002 com tarja SOBRA', { n: naSessao().length });
+    ok(/SOBRA AD: O9960002 .* reconhecida na pesagem de bobina AD nova/.test(logTxt()), 'log: sobra reconhecida na pesagem',
+       (logTxt().match(/[^\n]*SOBRA AD: O9960002[^\n]*/g) || []));
+    r = await pesagem('sad-5', 102.5);
+    ok(r.status === 200 && r.body.id && !r.body.sobra_de, 'com a sobra já de volta, a mesma pesagem não pergunta mais', r.body);
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);
   } finally {

@@ -14,6 +14,9 @@
      liquidoRefugo(b, bruto)   → kg líquido (uma casa), nunca negativo
      podeRegistrar(b, liq)     → a AD precisa de 20 kg; a E, de mais que 0
      linhaBobina(b)            → texto da bobina lida (peso de origem, fardos/milheiros)
+     textoPerguntaSobra(d)     → textos da pergunta "É a sobra da O…?" quando a
+                                 pesagem de bobina AD nova parece a sobra de uma
+                                 que saiu da sacoleira (409 sobra_de, lib/sobra-ad.js)
 
    Na tela:  <script src="/refugo-bobina.js"></script>  → window.RefugoBobina
    No Node:  require('../public/refugo-bobina.js')      (testes/sobra-ad.js)
@@ -55,8 +58,37 @@
       + ' · ' + qtd + (ad ? ' milheiro(s)' : ' fardo(s)');
   }
 
+  // Hora (e o dia, se não for hoje) no relógio da fábrica, não no do aparelho.
+  function quandoSaiu(iso, agora) {
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var BR = { timeZone: 'America/Sao_Paulo' };
+    var dia = function (x) { return x.toLocaleDateString('pt-BR', BR); };
+    var hora = d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+    var hoje = dia(agora instanceof Date ? agora : new Date());
+    return dia(d) === hoje ? 'às ' + hora : 'em ' + dia(d).slice(0, 5) + ' às ' + hora;
+  }
+  function kg(v) { return Number(v || 0).toFixed(1).replace('.', ',') + ' kg'; }
+
+  // Pergunta da pesagem de bobina AD que parece sobra (409 sobra_de do
+  // POST /etiquetas/outras — lib/sobra-ad.js). Texto puro: a tela escapa.
+  // d = { sobra_de, peso, maquina, encerrada_em, peso_liquido }
+  function textoPerguntaSobra(d, agora) {
+    var q = quandoSaiu(d.encerrada_em, agora);
+    return {
+      titulo: '♻ Esta bobina pode ser uma sobra',
+      pergunta: 'É a sobra da ' + d.sobra_de + ' (' + kg(d.peso) + ', saiu da ' + (d.maquina || 'sacoleira') +
+        (q ? ' ' + q : '') + ')?',
+      detalhe: 'Na balança agora: ' + kg(d.peso_liquido) + ' líquidos. Se for a sobra, ela volta ao estoque com a ' +
+        'etiqueta ' + d.sobra_de + ' e não entra no pedido de compra.',
+      sim: 'Sim, é a sobra',
+      nao: 'Não, é bobina nova',
+    };
+  }
+
   var api = { MIN_AD_KG: MIN_AD_KG, lerIdRefugo: lerIdRefugo, ehAD: ehAD, taraDoRefugo: taraDoRefugo,
-              liquidoRefugo: liquidoRefugo, podeRegistrar: podeRegistrar, linhaBobina: linhaBobina };
+              liquidoRefugo: liquidoRefugo, podeRegistrar: podeRegistrar, linhaBobina: linhaBobina,
+              quandoSaiu: quandoSaiu, textoPerguntaSobra: textoPerguntaSobra };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else raiz.RefugoBobina = api;
 })(typeof window !== 'undefined' ? window : this);
