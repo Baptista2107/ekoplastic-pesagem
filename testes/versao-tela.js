@@ -124,6 +124,44 @@ async function vigia() {
   ok(r4 === 1, 'tela que acende (visibilitychange) confere e recarrega na hora');
   g4.parar();
 
+  // revisor de 7d419ce: tecla e toque também contam; tela apagada não confere;
+  // toque() de fora (bipe do app, sem tecla) segura; sem ocupada() nunca recarrega
+  for (const ev of ['keydown', 'touchstart']) {
+    let r6 = 0; versao = 'v1';
+    const d6 = telaFalsa();
+    const g6 = V.vigiarVersaoTela({ intervaloMs: 3600000, agora: () => t, buscar: async () => versao, recarregar: () => { r6++; },
+                                    ocupada: () => false, documento: d6 });
+    await sleep(0); await sleep(0);
+    versao = 'v2'; t += 60000; d6.disparar(ev); t += 5000;
+    ok(await g6.conferir() === false && r6 === 0, `${ev} há 5 s também segura a recarga`);
+    g6.parar();
+  }
+  let r7 = 0, b7 = 0; versao = 'v1';
+  const d7 = telaFalsa();
+  const g7 = V.vigiarVersaoTela({ intervaloMs: 3600000, agora: () => t, buscar: async () => { b7++; return versao; },
+                                  recarregar: () => { r7++; }, ocupada: () => false, documento: d7, minOciosoMs: 0 });
+  await sleep(0); await sleep(0);
+  versao = 'v2'; d7.hidden = true; d7.disparar('visibilitychange');
+  await sleep(0); await sleep(0);
+  ok(b7 === 1 && r7 === 0, 'tela que APAGA (hidden) não confere nem recarrega');
+  g7.parar();
+  let r8 = 0; versao = 'v1';
+  const g8 = V.vigiarVersaoTela({ intervaloMs: 3600000, agora: () => t, buscar: async () => versao, recarregar: () => { r8++; },
+                                  ocupada: () => false, documento: telaFalsa() });
+  await sleep(0); await sleep(0);
+  versao = 'v2'; t += 60000; g8.toque(); t += 5000;
+  ok(await g8.conferir() === false && r8 === 0, 'toque() chamado de fora (bipe do app) há 5 s segura a recarga');
+  t += 20000;
+  ok(await g8.conferir() === true && r8 === 1, '25 s depois do bipe, parada → recarrega');
+  g8.parar();
+  let r9 = 0; versao = 'v1';
+  const g9 = V.vigiarVersaoTela({ intervaloMs: 3600000, agora: () => t, buscar: async () => versao, recarregar: () => { r9++; },
+                                  documento: telaFalsa(), minOciosoMs: 0 });
+  await sleep(0); await sleep(0);
+  versao = 'v2'; t += 60000;
+  ok(await g9.conferir() === false && r9 === 0, 'tela que não passou ocupada() → nunca recarrega');
+  g9.parar();
+
   // conferir em voo não dispara outra busca junto
   let b5 = 0, solta;
   const g5 = V.vigiarVersaoTela({ intervaloMs: 3600000, agora: () => t, recarregar: () => {}, ocupada: () => false, documento: telaFalsa(),
@@ -173,11 +211,14 @@ function naTela() {
   console.log('\n— 4. o coletor liga a vigia —');
   const html = fs.readFileSync(path.join(ROOT, 'public', 'retirada-bobinas.html'), 'utf8');
   ok(/<script src="\/versao-tela\.js"><\/script>/.test(html), 'o coletor carrega /versao-tela.js');
-  const m = html.match(/window\.vigiarVersaoTela\(\{\s*ocupada:\s*\(\)\s*=>\s*([^}]*)\}\)/);
+  const m = html.match(/VIGIA_VERSAO=window\.vigiarVersaoTela\(\{\s*ocupada:\s*\(\)\s*=>\s*([^}]*)\}\)/);
   ok(!!m, 'liga a vigia com ocupada()', m && m[0]);
   const oc = m ? m[1] : '';
   ok(/MODO!=='sac'/.test(oc) && /bobinaAtual/.test(oc) && /enviando/.test(oc) && /\.modal-fundo/.test(oc),
      'ocupada = inventário aberto, bobina lida esperando sacoleira, enviando ou janela aberta', oc);
+  const corpoOnLeu = html.slice(html.indexOf('async function onLeu('), html.indexOf('async function onLeu(') + 400);
+  ok(/if\(VIGIA_VERSAO\) VIGIA_VERSAO\.toque\(\);/.test(corpoOnLeu.split('const id=')[0]),
+     'o bipe (onLeu) conta como atividade logo na entrada, antes de qualquer await');
 }
 
 (async () => {

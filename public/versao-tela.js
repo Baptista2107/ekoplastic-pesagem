@@ -13,7 +13,9 @@
    OCIOSO_MIN_MS. Ocupada, tenta de novo na próxima volta.
 
    Na tela:  <script src="/versao-tela.js"></script>
-             vigiarVersaoTela({ ocupada: () => <true se tem trabalho no ar> })
+             var v = vigiarVersaoTela({ ocupada: () => <true se tem trabalho no ar> })
+             v.toque()   ← chamar quando chega trabalho que não é toque/tecla
+                           (bipe do leitor entregue pelo app, sem keydown)
    No Node:  require('../public/versao-tela.js')  (testes/versao-tela.js)
    ══════════════════════════════════════════════════════════════════ */
 (function (raiz) {
@@ -33,24 +35,26 @@
   }
 
   // Liga a vigia. Tudo que toca o mundo entra por `o` (o teste troca):
-  //  o.ocupada()        → true se não pode recarregar agora (obrigatório)
+  //  o.ocupada()        → true se não pode recarregar agora (sem ela: nunca recarrega)
   //  o.buscar()         → Promise do commit no ar (padrão: GET /sistema/versao)
   //  o.recarregar()     → padrão: location.reload()
-  //  o.agora()          → padrão: Date.now()
+  //  o.agora()          → padrão: performance.now() (relógio que não volta com acerto de hora)
   //  o.intervaloMs, o.minOciosoMs, o.janela (window), o.documento (document)
-  // Devolve { conferir(): Promise<bool>, base(): commit, parar() }.
+  // Devolve { conferir(): Promise<bool>, base(): commit, toque(), parar() }.
   function vigiarVersaoTela(o) {
     o = o || {};
     var janela = o.janela || (typeof window !== 'undefined' ? window : null);
     var documento = o.documento || (typeof document !== 'undefined' ? document : null);
-    var agora = o.agora || function () { return Date.now(); };
+    var agora = o.agora || function () {
+      return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    };
     var buscar = o.buscar || function () {
       return fetch('/sistema/versao', { cache: 'no-store' })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) { return (d && d.commit) || null; });
     };
     var recarregar = o.recarregar || function () { janela.location.reload(); };
-    var ocupada = o.ocupada || function () { return false; };
+    var ocupada = o.ocupada || function () { return true; };   // tela que não disse: nunca
     var base = null, ultimoToque = agora(), emVoo = false, parada = false, recarregando = false;
 
     function toque() { ultimoToque = agora(); }
@@ -86,6 +90,7 @@
     return {
       conferir: conferir,
       base: function () { return base; },
+      toque: toque,
       parar: function () { parada = true; clearInterval(timer); },
     };
   }

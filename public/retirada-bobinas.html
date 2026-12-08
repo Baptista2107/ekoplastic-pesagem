@@ -341,6 +341,7 @@ let TURNOS=[], TURNO=null; // só usados com o Bling ligado
 let ABERTAS=[];            // [{sacoleira, bobina|null}] — o que está montado agora
 let MODO='sac';            // 'sac' (entrada na sacoleira) | 'inv' (inventário)
 let enviando=false;
+let VIGIA_VERSAO=null;  // public/versao-tela.js (08/12/2026)
 
 function toast(tipo,msg,ms){
   const t=document.getElementById('toast');
@@ -393,6 +394,9 @@ async function digitarCodigo(){
 
 // ── LEITURA: consulta a bobina e mostra para o operador escolher a sacoleira.
 async function onLeu(codigo){
+  // bipe do app chega sem tecla: conta como atividade (a tela não recarrega
+  // enquanto a bobina é consultada — revisor de 7d419ce)
+  if(VIGIA_VERSAO) VIGIA_VERSAO.toque();
   const id=(codigo||'').trim().toUpperCase();
   const agora=Date.now();
   if(ultimoBipe[id] && agora-ultimoBipe[id]<2500) return;
@@ -1504,7 +1508,7 @@ function escolherTurno(codigo,label){
   // sozinha, só parada (em 07/12 o coletor ficou com a tela de antes e ninguém
   // viu o "Encerrar + próximo"). Inventário, bobina esperando sacoleira, envio
   // em voo ou janela aberta = ocupada.
-  if(window.vigiarVersaoTela) window.vigiarVersaoTela({ ocupada: () => MODO!=='sac' || !!bobinaAtual || enviando || !!document.querySelector('.modal-fundo') });
+  if(window.vigiarVersaoTela) VIGIA_VERSAO=window.vigiarVersaoTela({ ocupada: () => MODO!=='sac' || !!bobinaAtual || enviando || !!document.querySelector('.modal-fundo') });
 });
 </script>
 </body>
