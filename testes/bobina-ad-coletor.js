@@ -4,7 +4,8 @@
 //  A bobina AD é comprada (IKATUPLAST) e pesada em Outras pesagens: a
 //  etiqueta é O, tipo 'outras', material_key BOBINA_AD. Ela roda SÓ na P2
 //  e conta MILHEIROS (pacote de 1.000), sem fardo de 25 kg nem soltos. Formato FIXO pela bobina (1,52 → 38x48,
-//  1,16 → 29x39), sem Bling na baixa, sem refugo e sem troca de formato.
+//  1,16 → 29x39), sem Bling na baixa e sem troca de formato. A sobra volta
+//  pelo refugo desde 08/12/2026: testada em testes/sobra-ad.js.
 //
 //  O que este teste prova, com banco temporário e sem CLP:
 //   1. a consulta aceita a O e devolve largura/tipo da bobina AD, sem Bling
@@ -13,7 +14,7 @@
 //   4. a P2 mostra a AD montada, formato 38x48 fixo, e os formatos da máquina
 //      à parte (para a próxima bobina)
 //   5. a P2 com a AD fica ocupada para uma bobina E
-//   6. trocar formato e refugo da AD são recusados, sem gravar nada
+//   6. trocar formato da AD é recusado, sem gravar nada
 //   7. bipar a O de novo no leitor do Mini PC não a devolve ao estoque
 //   8. fim de turno e ✓ Bobina finalizou: as partes ficam em 38x48 mesmo
 //      com a tela mandando outro formato; a próxima fica no formato da máquina
@@ -167,12 +168,10 @@ async function p(maq) {
     r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', formato: '38x48' });
     ok(r.status === 400 && /quantos milheiros/.test(r.body.erro || ''), 'finalizar a AD sem quantidade: pede milheiros', r.body);
 
-    // 6. trocar formato e refugo
+    // 6. trocar formato (o refugo da AD virou "♻ Sobrou bobina" em 08/12: testes/sobra-ad.js)
     r = await req('POST', '/bobinas/trocar-formato', { sacoleira: 'P2', fardos: 1, soltos: 0, formato: '38x48', formato_novo: '30x40' });
     const nPartes = () => comBanco(db => db.prepare(`SELECT COUNT(*) n FROM bobina_parciais WHERE etiqueta_id = 'O9970001'`).get().n);
     ok(r.status === 400 && nPartes() === 0, 'trocar formato da AD é recusado, nada gravado', r.body);
-    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P2', fardos: 1, soltos: 0, formato: '38x48', refugo: true });
-    ok(r.status === 400 && nPartes() === 0 && !etq('O9970001').encerrada_em, 'refugo da AD é recusado, continua montada', r.body);
 
     // 7. bipe no leitor do Mini PC
     r = await req('POST', '/etiqueta/O9970001/bipar');

@@ -24,7 +24,8 @@ A bobina AD entra no fluxo da bobina da extrusão (bipa, monta na P2, fica monta
   - A AD bipada depois de um ✓ Bobina finalizou que escolheu o formato da próxima não herda esse formato.
 - **Na tela, com a AD montada:**
   - o card mostra ALTA DENSIDADE;
-  - não aparecem Trocar formato e REFUGO, e o servidor também recusa os dois;
+  - não aparece Trocar formato, e o servidor também recusa;
+  - o REFUGO aparece como **♻ Sobrou bobina** (desde 08/12, ver abaixo);
   - a escolha da próxima bobina mostra os formatos da máquina (`formatos_maquina`).
 - **Largura e tipo:** a etiqueta O não tinha. Na baixa grava `largura` do catálogo e `tipo_bobina = 'ALTA DENSIDADE'`, para a bobina aparecer igual às outras na tela, no histórico e na VPS.
 - **Sem Bling na baixa:** a AD entrou pelo pedido de compra da IKATUPLAST. O pedido de venda da baixa é o da bobina da extrusão, e hoje está desligado (`baixa_bobina_bling`).
@@ -38,7 +39,22 @@ A bobina AD entra no fluxo da bobina da extrusão (bipa, monta na P2, fica monta
 ## O que foi decidido sem perguntar (dá para mudar)
 
 - **Soltos:** a AD não tem soltos; a E montada depois dela começa do zero.
-- **Refugo:** a AD não volta como refugo pelo coletor. Se sobrar bobina, sai pelo ✓ Bobina finalizou.
+- ~~**Refugo:** a AD não volta como refugo pelo coletor. Se sobrar bobina, sai pelo ✓ Bobina finalizou.~~ Revisto em 08/12 (abaixo).
+
+## Revisto em 08/12: a sobra da AD volta igual às outras
+
+O Gustavo pediu que a bobina AD que sobra volte "normal igual as outras". Era isso que ficava faltando: pelo ✓ Bobina finalizou ela saía como acabada e não tinha como voltar ao estoque.
+
+Agora a sobra da AD segue o caminho da bobina da extrusão:
+- **No coletor:** o card da AD tem **♻ Sobrou bobina**. É o mesmo REFUGO da E, com outro nome. A bobina sai da P2 com os milheiros que deu e fica aguardando repesagem.
+- **No Mini PC:** em Outras pesagens → REFUGO, bipa a etiqueta O antiga e pesa. O servidor desconta o **tubete** do catálogo (3,3 kg na 1,52, 2,5 kg na 1,16), não o eixo. Precisa de 20 kg líquidos, como na pesagem da AD.
+- **Etiqueta:** sai de novo a mesma O, no layout da AD, com o peso da repesagem, a tarja SOBRA e o peso original.
+- **Lista "aguardando repesagem":** passa a mostrar a AD.
+- **Montar de novo:** bipada no coletor, a AD com sobra pesada abre uma nova montagem na P2. Os milheiros das duas montagens somam na etiqueta.
+- **Sem Bling:** a sobra não lança nada. A AD já não vai ao Bling na baixa, e o refugo de nenhuma bobina vai.
+- **Leitor do Mini PC:** bipar a O que já saiu da sacoleira continua recusado, mas a mensagem manda pesar em REFUGO.
+
+A bobina da extrusão não muda em nada (o `testes/refugo-bobina.js` continua igual e verde).
 
 ## O que NÃO foi feito
 

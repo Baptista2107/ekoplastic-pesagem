@@ -834,12 +834,12 @@ header {
   <div class="modal" style="border-color: var(--warn); max-width: 560px;">
     <div class="modal-titulo">♻ Refugo — bobina que voltou da sacoleira</div>
     <div class="modal-corpo">
-      No coletor, toque em <b>♻ REFUGO</b> na sacoleira. Aqui: bipe a <b>etiqueta antiga</b> da bobina e ponha na balança.
-      Não sai etiqueta nova.
+      No coletor, toque em <b>♻ REFUGO</b> (bobina alta densidade: <b>♻ Sobrou bobina</b>) na sacoleira. Aqui: bipe a
+      <b>etiqueta antiga</b> da bobina e ponha na balança. Não sai etiqueta nova.
     </div>
     <div id="refugo-aguardando" style="margin-bottom:10px;"></div>
     <div style="display:flex; gap:8px; margin:12px 0;">
-      <input type="text" id="refugo-etiqueta" class="peso-manual-input" placeholder="Bipe ou digite a etiqueta (E0001234)"
+      <input type="text" id="refugo-etiqueta" class="peso-manual-input" placeholder="Bipe ou digite a etiqueta (E0001234 ou O0001234)"
              autocomplete="off" onkeydown="if(event.key==='Enter') consultarRefugo()" style="flex:1;">
       <button class="btn-peso-ok" onclick="consultarRefugo()">OK</button>
     </div>
@@ -1550,11 +1550,11 @@ function fecharRefugo() { document.getElementById('modal-refugo').classList.remo
 function refugoAberto() { return document.getElementById('modal-refugo').classList.contains('on'); }
 
 async function consultarRefugo() {
-  let id = document.getElementById('refugo-etiqueta').value.trim().toUpperCase();
-  if (/^\d+$/.test(id)) id = 'E' + id.padStart(7, '0');
+  // E da extrusão ou O da bobina alta densidade (08/12/2026): public/refugo-bobina.js
+  const { id, ok: idOk } = RefugoBobina.lerIdRefugo(document.getElementById('refugo-etiqueta').value);
   const box = document.getElementById('refugo-bobina');
   refugo.bobina = null; renderRefugoPeso();
-  if (!/^E\d+$/.test(id)) { box.innerHTML = `<span style="color:var(--danger);">Etiqueta inválida: ${id || '—'} (esperado E0001234)</span>`; return; }
+  if (!idOk) { box.innerHTML = `<span style="color:var(--danger);">Etiqueta inválida: ${id || '—'} (esperado E0001234 ou O0001234)</span>`; return; }
   try {
     const r = await fetch(URL_BASE + '/bobinas/' + id);
     const d = await r.json();
@@ -1565,8 +1565,7 @@ async function consultarRefugo() {
     else if (!b.encerrada_em) aviso = `Ainda está montada na Sacoleira ${b.destino}. Finalize no coletor primeiro.`;
     else if (b.refugo) aviso = `Já está no estoque como refugo (${Number(b.refugo.peso).toFixed(1)} kg).`;
     box.innerHTML = `<b>${b.id}</b> · ${b.cor || ''} ${b.tipo_bobina || ''} ${b.largura || ''}<br>`
-      + `Peso na extrusão: ${Number(b.peso || 0).toFixed(1)} kg · saiu da Sacoleira ${b.destino || '—'}`
-      + ` · ${b.fardos == null ? '—' : b.fardos} fardo(s)`
+      + RefugoBobina.linhaBobina(b)
       + (aviso ? `<br><span style="color:var(--danger); font-weight:700;">${aviso}</span>` : '');
     if (!aviso) refugo.bobina = b;
   } catch(e) { box.innerHTML = `<span style="color:var(--danger);">${e.message}</span>`; }
@@ -1580,14 +1579,17 @@ function renderRefugoPeso() {
   const b = refugo.bobina;
   const bruto = state.pesoBruto || 0;
   if (!b) { el.textContent = ''; btn.disabled = true; return; }
-  const tara = Number(b.tara_eixo) || 0;
-  const liq = Math.max(0, bruto - tara);
+  // eixo na bobina da extrusão, tubete na AD (que precisa de 20 kg líquidos)
+  const tara = RefugoBobina.taraDoRefugo(b);
+  const liq = RefugoBobina.liquidoRefugo(b, bruto);
+  const pode = RefugoBobina.podeRegistrar(b, liq);
   if (state.aguardandoZero) { el.innerHTML = '⚠ Retire o material da balança'; btn.disabled = true; return; }
   el.innerHTML = bruto > 0
-    ? `Balança ${bruto.toFixed(1)} − eixo ${tara} = <b style="font-size:20px;">${liq.toFixed(1)} kg</b>`
+    ? `Balança ${bruto.toFixed(1)} − ${tara.nome} ${tara.kg} = <b style="font-size:20px;">${liq.toFixed(1)} kg</b>`
       + (state.balancaEstavel ? '' : ' <span style="color:var(--warn);">(instável)</span>')
+      + (!pode && liq > 0 ? ` <span style="color:var(--danger);">abaixo de ${RefugoBobina.MIN_AD_KG} kg</span>` : '')
     : 'Ponha a bobina na balança (ou digite o peso manual).';
-  btn.disabled = !(liq > 0 && state.balancaEstavel);
+  btn.disabled = !(pode && state.balancaEstavel);
 }
 setInterval(() => { if (refugoAberto()) renderRefugoPeso(); }, 500);
 
@@ -1603,7 +1605,7 @@ async function registrarRefugo() {
     });
     const d = await r.json();
     if (!d.ok) throw new Error(d.erro || 'Erro');
-    toast(`✓ ${b.id} no estoque como refugo · ${d.refugo.peso.toFixed(1)} kg`
+    toast(`✓ ${b.id} no estoque como ${RefugoBobina.ehAD(b) ? 'sobra' : 'refugo'} · ${d.refugo.peso.toFixed(1)} kg`
       + (d.etiqueta_impressa ? ' · etiqueta impressa' : ''), 'success', 5000);
     if (d.etiqueta_impressa === false)
       toast(`⚠ Etiqueta do refugo não saiu (${d.etiqueta_erro || 'impressora'}) — use 🖨 na lista`, 'error', 8000);
@@ -1634,7 +1636,7 @@ async function carregarRefugosHoje() {
             <span class="hist-id">${x.id}</span>
             <span class="hist-desc">${x.cor || ''} ${x.tipo_bobina || ''} ${x.largura || ''}<br><span class="hist-small">
               saiu da ${x.destino || '—'} às ${new Date(x.encerrada_em).toLocaleTimeString('pt-BR', { hour:'2-digit', minute:'2-digit' })}
-              · ${Number(x.peso || 0).toFixed(1)} kg na extrusão</span></span>
+              · ${Number(x.peso || 0).toFixed(1)} kg ${x.bobina_ad ? 'na pesagem (sobra de AD)' : 'na extrusão'}</span></span>
             <button class="btn-peso-ok" onclick="usarEtiquetaRefugo('${x.id}')">Pesar</button>
           </div>`).join('')
       : '';
@@ -1774,6 +1776,8 @@ else
 </script>
 
 <script src="/seguranca-saida.js"></script>
+<!-- Refugo/sobra de bobina (E e AD): lógica da janela, testada no Node -->
+<script src="/refugo-bobina.js"></script>
 <!-- Resumo do dia (Residuos): janela compartilhada, ver /resumo-dia.js -->
 <script src="/resumo-dia.js"></script>
 

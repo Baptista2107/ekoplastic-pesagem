@@ -2,20 +2,20 @@
 //  ROTAS — coletor das sacoleiras (bobinas, turnos do corte, inventário)
 // ════════════════════════════════════════════════════════════════════
 
-const { CAPAS_CATALOGO, PA_FORMATOS_POR_MAQUINA } = require('../lib/config');
+const { CAPAS_CATALOGO, OUTRAS_BOBINA_MIN_KG, PA_FORMATOS_POR_MAQUINA } = require('../lib/config');
 const { dataLocalISO, hashSenha, logDesvio, logI, logW, rangeUTCdoDiaLocal } = require('../lib/log');
 const { configGet, configSet, db, dbStmts, makeTransaction } = require('../lib/db');
 const { getToken, proxyChamada } = require('../lib/bling');
 const {
   assumirFormatoEscolhido, baixaBobinaNoBling, bobinaAbertaNa, clpSacoleiras, comoBobina, corPaDaBobina,
-  ehBobinaAD, ehBobinaCorte, formatoDaParte, lerParteDa, SQL_BOBINA_CORTE, txtQtd,
+  ehBobinaAD, ehBobinaCorte, formatoDaParte, lerParteDa, SQL_BOBINA_CORTE, taraRefugo, txtQtd,
   cortandoSemBobina, devolverProximaBobina, encerrarBobina,
   formatoDaBobina, herdaSoltos, imprimirEtiquetaRefugo, inventarioAberto, lerFardos,
   lerFormatoDaMaquina, lerMaquinasCorte, lerParte, lerSoltos, marcarProximaBobina, montagensDaBobina,
   montarProximaBobina, normalizarDestinoBobina, lerOperadorSacoleira, operadoresSacoleira, PACOTES_POR_FARDO, pacotesParciaisDe, PESO_FARDO_KG,
   proximaBobinaNa, refugoAbertoDe,
   registrarParcial, resumoInventario, setupDaBobina, situacaoBobina, soltosNaMaquina,
-  SQL_PACOTES_PARTE, sugerirFormato, TARAS_EIXO, turnoCorteAberto, TURNOS_CORTE,
+  SQL_PACOTES_PARTE, sugerirFormato, turnoCorteAberto, TURNOS_CORTE,
   turnosBaixaBobina, txtPacotes,
 } = require('../lib/bobinas');
 const { turnoCorteAtrasado, proximoTurnoSugerido } = require('../lib/turno-corte-hora');
@@ -50,7 +50,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
       produto_id: prod.id || null, chave,
       destino: e.destino || null, baixa_em: e.baixa_em || null,
       encerrada_em: e.encerrada_em || null, fardos: e.fardos, pacotes: e.pacotes,
-      refugo: ad ? null : refugoAbertoDe(e.id), tara_eixo: ad ? 0 : (TARAS_EIXO[e.largura] || 0),
+      // tara_eixo: o que a repesagem do refugo desconta (eixo na E, tubete na AD).
+      refugo: refugoAbertoDe(e.id), tara_eixo: taraRefugo(e0),
       bobina_ad: ad, fornecedor: ad ? e.fornecedor : undefined,
     }, bling: ad ? false : baixaBobinaNoBling() });
   }
@@ -78,7 +79,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
     }
     // Bobina de REFUGO (02/10/2026): já teve baixa, saiu da sacoleira e voltou
     // ao estoque pela pesagem de refugo — pode montar de novo (nova montagem).
-    const refugo = (!ad && e.status === 'consumida' && e.encerrada_em) ? refugoAbertoDe(bid) : null;
+    // Vale para a sobra da AD (08/12/2026, Gustavo: volta "igual às outras").
+    const refugo = (e.status === 'consumida' && e.encerrada_em) ? refugoAbertoDe(bid) : null;
     if (e.status === 'consumida' && !refugo) {
       return jsonErr(res, 409, `Bobina ${bid} JÁ teve baixa`, {
         ja_baixada: true, quando: e.baixa_em || e.hora_bipagem || null, pedido: e.bling_pedido_id || null,
@@ -646,13 +648,17 @@ async function rotasBobinas(req, res, parsed, pathname) {
   // POST /bobinas/refugo { id, peso_bruto, operador? }: a bobina já saiu da
   // sacoleira (finalizada no coletor) e volta ao estoque como refugo. O peso
   // vem com o eixo: desconta a tara da largura (mesmo mapa da extrusão).
+  // Bobina AD (08/12/2026, Gustavo: a sobra volta "igual às outras"): mesma
+  // rota, desconta o tubete do catálogo e precisa de 20 kg líquidos, como na
+  // pesagem dela. Nada vai ao Bling (o refugo nunca vai, de nenhuma bobina).
   if (pathname === '/bobinas/refugo' && req.method === 'POST') {
     let body; try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
     let bid = String(body.id || '').trim().toUpperCase();
     if (/^\d+$/.test(bid)) bid = 'E' + bid.padStart(7, '0');
     const e = bid && dbStmts.getEtiqueta.get(bid);
     if (!e) return jsonErr(res, 404, `Etiqueta ${bid || '—'} não encontrada`);
-    if (e.tipo !== 'extrusao') return jsonErr(res, 400, `${bid} não é bobina de extrusão`);
+    if (!ehBobinaCorte(e)) return jsonErr(res, 400, `${bid} não é bobina de sacoleira (extrusão ou alta densidade)`);
+    const ad = ehBobinaAD(e);
     if (e.status === 'cancelada') return jsonErr(res, 400, `Bobina ${bid} está cancelada`);
     if (e.status !== 'consumida' || !e.baixa_em)
       return jsonErr(res, 409, `${bid} nunca foi montada numa sacoleira — não é refugo, está no estoque normal`);
@@ -664,9 +670,11 @@ async function rotasBobinas(req, res, parsed, pathname) {
                            { ja_refugo: true });
     const bruto = Number(body.peso_bruto);
     if (!(bruto > 0) || bruto > 2000) return jsonErr(res, 400, 'Peso inválido');
-    const tara = TARAS_EIXO[e.largura] || 0;
+    const tara = taraRefugo(e);
     const liq = Math.round(Math.max(0, bruto - tara) * 10) / 10;
-    if (!(liq > 0)) return jsonErr(res, 400, `Peso ${bruto} kg não passa do eixo (${tara} kg)`);
+    if (!(liq > 0)) return jsonErr(res, 400, `Peso ${bruto} kg não passa do ${ad ? 'tubete' : 'eixo'} (${tara} kg)`);
+    if (ad && liq < OUTRAS_BOBINA_MIN_KG)
+      return jsonErr(res, 400, `Balança ${bruto} kg − tubete ${tara} kg = ${liq.toFixed(1)} kg: abaixo de ${OUTRAS_BOBINA_MIN_KG} kg não volta como bobina. Confira a balança.`);
     if (e.peso && liq > Number(e.peso) + 5)
       return jsonErr(res, 400, `Refugo de ${liq.toFixed(1)} kg é maior que a bobina inteira (${Number(e.peso).toFixed(1)} kg). Confira a etiqueta.`);
     const agora = new Date().toISOString();
@@ -680,8 +688,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
              e.pacotes == null ? (e.fardos == null ? 0 : e.fardos * PACOTES_POR_FARDO) : e.pacotes, agora);
       db.prepare(`UPDATE etiquetas SET alterado_em = ? WHERE id = ?`).run(agora, bid);   // reexporta à VPS
     })();
-    logI('bobinas', `REFUGO: ${bid} (${e.cor} ${e.tipo_bobina} ${e.largura}, ${Number(e.peso).toFixed(1)} kg) voltou da `
-      + `Sacoleira ${e.destino} com ${liq.toFixed(1)} kg (bruto ${bruto} − eixo ${tara})${operador ? ' por ' + operador : ''}`);
+    logI('bobinas', `${ad ? 'SOBRA AD' : 'REFUGO'}: ${bid} (${e.cor} ${e.tipo_bobina} ${e.largura}, ${Number(e.peso).toFixed(1)} kg) voltou da `
+      + `Sacoleira ${e.destino} com ${liq.toFixed(1)} kg (bruto ${bruto} − ${ad ? 'tubete' : 'eixo'} ${tara})${operador ? ' por ' + operador : ''}`);
     const resp = { id: Number(r.lastInsertRowid), etiqueta_id: bid, peso: liq, peso_bruto: bruto, tara,
                    pesado_em: agora, destino_antes: e.destino,
                    bobina: { cor: e.cor, tipo_bobina: e.tipo_bobina, largura: e.largura, peso: e.peso, fardos: e.fardos } };
@@ -698,15 +706,18 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const SEL = `SELECT r.*, e.cor, e.tipo_bobina, e.largura, e.peso AS peso_bobina, e.fardos
                      FROM bobina_refugos r LEFT JOIN etiquetas e ON e.id = r.etiqueta_id`;
     // 06/10/2026: as que saíram como REFUGO no coletor e ainda não foram
-    // repesadas (sem refugo registrado depois do encerramento).
+    // repesadas (sem refugo registrado depois do encerramento). Inclui a
+    // sobra da bobina AD (08/12/2026), com bobina_ad para a tela.
     const aguardando = db.prepare(`SELECT e.id, e.cor, e.tipo_bobina, e.largura, e.peso, e.destino, e.fardos,
-                                            e.pacotes, e.encerrada_em
+                                            e.pacotes, e.encerrada_em, e.tipo, e.material_key
                                        FROM etiquetas e
-                                      WHERE e.tipo = 'extrusao' AND e.encerrada_motivo = 'refugo'
+                                      WHERE (e.tipo = 'extrusao' OR (e.tipo = 'outras' AND e.material_key = 'BOBINA_AD'))
+                                        AND e.encerrada_motivo = 'refugo'
                                         AND e.status = 'consumida'
                                         AND NOT EXISTS (SELECT 1 FROM bobina_refugos r WHERE r.etiqueta_id = e.id
                                                           AND r.cancelado_em IS NULL AND r.pesado_em >= e.encerrada_em)
-                                      ORDER BY e.encerrada_em`).all();
+                                      ORDER BY e.encerrada_em`).all()
+      .map(x => { const { tipo, material_key, ...resto } = x; return { ...resto, bobina_ad: ehBobinaAD(x) }; });
     if (String(parsed.query.estoque || '') === '1') {
       const refugos = db.prepare(`${SEL} WHERE r.reaproveitado_em IS NULL AND r.cancelado_em IS NULL
                                      ORDER BY r.pesado_em DESC`).all();
@@ -814,10 +825,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina aberta`);
     if (lerFardos(body.fardos) === null) return jsonErr(res, 400, `Informe quantos ${ehBobinaAD(a) ? 'milheiros' : 'fardos'} a bobina ${a.id} deu`);
-    // Bobina AD não volta como refugo (04/12/2026): o refugo é repesado em
-    // Outras pesagens como bobina da extrusão. Se sobrou, finalize sem "acabou".
-    if (body.refugo === true && ehBobinaAD(a))
-      return jsonErr(res, 400, `A ${a.id} é bobina alta densidade: não volta como refugo pelo coletor. Use ✓ Bobina finalizou.`);
+    // Bobina AD que sobrou (08/12/2026, Gustavo; antes era recusada): sai
+    // pelo mesmo refugo:true da extrusão ("♻ Sobrou bobina" na tela) e fica
+    // aguardando repesagem em Outras pesagens → REFUGO, com a etiqueta O.
     const formatoFim = formatoDaParte(sac, body.formato, a);
     const parte = lerParteDa(sac, a, body.fardos, body.soltos, formatoFim);
     if (parte.erro) return jsonErr(res, 400, parte.erro);

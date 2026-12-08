@@ -102,8 +102,12 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     // Bobina AD que já foi para a sacoleira (04/12/2026): o bipe no Mini PC a
     // voltava para 'bipada' (estoque) com ela montada, e a sacoleira ficava
     // "sem bobina" no coletor.
+    // Se ela já saiu da sacoleira e sobrou bobina (08/12/2026), o caminho de
+    // volta é o REFUGO, que pesa e registra a sobra: o bipe daqui continua recusado.
     if (et.tipo === 'outras' && et.status === 'consumida') {
-      return jsonErr(res, 409, `A ${et.id} já foi para a sacoleira${et.destino ? ' ' + et.destino : ''}. Não bipe de novo.`,
+      return jsonErr(res, 409, et.encerrada_em
+        ? `A ${et.id} já saiu da sacoleira${et.destino ? ' ' + et.destino : ''}. Se sobrou bobina, pese em REFUGO com esta etiqueta.`
+        : `A ${et.id} já foi para a sacoleira${et.destino ? ' ' + et.destino : ''}. Não bipe de novo.`,
         { etiqueta_id: et.id, status: et.status, trava: 'outras_consumida' });
     }
 

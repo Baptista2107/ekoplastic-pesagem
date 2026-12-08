@@ -1,8 +1,8 @@
 """Teste de navegador da bobina alta densidade no coletor (04/12/2026, Gustavo).
 
 A bobina AD (etiqueta O, comprada da IKATUPLAST) monta SÓ na P2, com formato
-fixo (1,52 → 38x48), conta MILHEIROS (sem soltos) e não tem Trocar formato nem
-REFUGO. Sobe o server.js de verdade com banco temporário (nada do Mini PC),
+fixo (1,52 → 38x48), conta MILHEIROS (sem soltos) e não tem Trocar formato; o
+REFUGO dela se chama "♻ Sobrou bobina" (08/12/2026). Sobe o server.js de verdade com banco temporário (nada do Mini PC),
 cria as bobinas, abre o turno pela API e dirige a tela no Chromium da VPS. Não
 entra no rodar-todos.js (o Mini PC não tem navegador de teste).
 
@@ -12,7 +12,7 @@ entra no rodar-todos.js (o Mini PC não tem navegador de teste).
 Confere em 360x640 (TC60) e 390x844:
   1. a leitura mostra ALTA DENSIDADE 1,52, "Comprada · IKATUPLAST", sem extrusora;
   2. montada na P2, o card diz ALTA DENSIDADE, corta 38 × 48 e só tem
-     "✓ Bobina finalizou" (sem Trocar formato e sem REFUGO);
+     "✓ Bobina finalizou" e "♻ Sobrou bobina" (sem Trocar formato);
   3. no ✓ Bobina finalizou o formato vem 38 × 48, sem "Outro", e a pergunta é
      MILHEIROS, sem os chips de pacotes soltos;
   4. a próxima bobina escolhe entre os formatos da P2 (sem 38 × 48, nada marcado);
@@ -118,7 +118,9 @@ def rodada(pw, larg, alt, porta):
         txt = card.inner_text() if card.count() else ""
         bts = [x.strip() for x in card.locator(".s-bts button").all_inner_texts()] if card.count() else []
         ok("ALTA DENSIDADE" in txt and "38 × 48" in txt, f"[{larg}] card da P2: ALTA DENSIDADE cortando 38 × 48")
-        ok(bts == ["✓ Bobina finalizou"], f"[{larg}] card da AD só com ✓ Bobina finalizou: {bts}")
+        # 08/12/2026 (Gustavo): a sobra da AD volta como as outras → "♻ Sobrou bobina"
+        ok(bts == ["✓ Bobina finalizou", "♻ Sobrou bobina"],
+           f"[{larg}] card da AD: ✓ Bobina finalizou e ♻ Sobrou bobina, sem Trocar formato: {bts}")
         ok(larga(), f"[{larg}] nada passa da largura com a AD montada")
         pg.screenshot(path=str(OUT / f"ad_{larg}x{alt}_montada.png"))
         # 2b. fim de turno com a AD montada: o botão diz milheiros (revisor 04/12)
