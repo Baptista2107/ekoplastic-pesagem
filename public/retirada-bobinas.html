@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <script src="/eko-dialogo.js"></script>
 <script src="/turno-atrasado.js"></script>
+<script src="/versao-tela.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>Operação Sacoleiras</title>
 <style>
@@ -1499,6 +1500,11 @@ function escolherTurno(codigo,label){
   // Outro celular pode trocar bobina: atualiza as sacoleiras a cada minuto
   // enquanto a tela estiver visível e sem leitura em andamento.
   setInterval(()=>{ if(MODO==='sac' && !document.hidden && !bobinaAtual && !enviando) atualizarTudo(); }, 60000);
+  // 08/12/2026 (Gustavo "1 e 2 ok"): versão nova no Mini PC → a tela recarrega
+  // sozinha, só parada (em 07/12 o coletor ficou com a tela de antes e ninguém
+  // viu o "Encerrar + próximo"). Inventário, bobina esperando sacoleira, envio
+  // em voo ou janela aberta = ocupada.
+  if(window.vigiarVersaoTela) window.vigiarVersaoTela({ ocupada: () => MODO!=='sac' || !!bobinaAtual || enviando || !!document.querySelector('.modal-fundo') });
 });
 </script>
 </body>

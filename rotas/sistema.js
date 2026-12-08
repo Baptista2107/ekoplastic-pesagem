@@ -172,6 +172,13 @@ async function rotasSistema(req, res, parsed, pathname) {
   //
   //  Sessão aberta NÃO impede mais a atualização — a Extrusão roda
   //  24h e nunca teria sessão fechada. O que impede é trabalho no ar.
+  // GET /sistema/versao — só o commit no ar, sem tocar no banco. As telas
+  // conferem de minuto em minuto e recarregam quando ele muda
+  // (public/versao-tela.js, 08/12/2026). O /healthcheck faz 3 COUNT(*).
+  if (pathname === '/sistema/versao' && req.method === 'GET') {
+    return jsonOk(res, { commit: COMMIT_NO_AR || null });
+  }
+
   // GET /sistema/janela-atualizacao — só CONSULTA, não atualiza nada.
   // Serve para saber por que a estação está recusando a atualização sem
   // precisar tentar (e sem a senha). Só lê o banco.
