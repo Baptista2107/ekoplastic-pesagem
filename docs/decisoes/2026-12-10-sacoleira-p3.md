@@ -47,6 +47,21 @@ já no Mini PC.
 - O leitor já está pronto: o repo `ekoplastic-leitor-sacoleiras` (27aff3a) liga a P3
   pelo `clps.json`. A VPS precisa reconhecer a "SACOLEIRA 3" antes disso.
 
+## Quando o CLP da P3 chegar (conferido em 10/12/2026)
+Não precisa mexer na pesagem. Quando `/api/sacoleiras/agora` trouxer a chave "P3", a
+pesagem usa a leitura como usa a da P1 e a da P2. Quem prova é
+`testes/sacoleira-p3-clp.js`, com uma VPS de mentira:
+- o formato da bobina da extrusão passa a vir do comprimento. Na prática não muda
+  nada, porque a P3 só tem 40x50: sem leitura, ou com leitura que não bate, o
+  formato continua 40x50 pela bobina;
+- "MUDOU O SETUP" não dispara na P3. Não há outro formato para onde mudar;
+- "CORTANDO SEM BOBINA BIPADA" passa a valer na P3, com a regra das outras:
+  a leitura tem de ser de mais de 2 min depois do ✓ finalizou, com a máquina
+  operando, sacos/min acima de zero e no máximo 60 min de idade;
+- bobina AD continua com o formato dela, seja qual for o comprimento (480, 390);
+- leitura com mais de 60 min fica marcada como atrasada e o comprimento dela não
+  conta. Se a P3 sumir da resposta, ou a VPS der erro, não sai alarme nem erro.
+
 ## Não medido
 - O 29x39 na P3 (390 mm) não foi medido em máquina nenhuma.
 - O aproveitamento da P3 só vai existir depois dos primeiros turnos reais.
