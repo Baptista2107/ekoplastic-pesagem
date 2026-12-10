@@ -15,7 +15,7 @@ const {
   montarProximaBobina, normalizarDestinoBobina, lerOperadorSacoleira, operadoresSacoleira, PACOTES_POR_FARDO, pacotesParciaisDe, PESO_FARDO_KG,
   proximaBobinaNa, refugoAbertoDe,
   registrarParcial, resumoInventario, setupDaBobina, situacaoBobina, soltosNaMaquina,
-  SQL_PACOTES_PARTE, sugerirFormato, turnoCorteAberto, TURNOS_CORTE,
+  SQL_PACOTES_PARTE, sugerirFormato, turnoCorteAberto, TURNOS_CORTE, larguraNaoServe,
   turnosBaixaBobina, txtPacotes,
 } = require('../lib/bobinas');
 const { turnoCorteAtrasado, proximoTurnoSugerido } = require('../lib/turno-corte-hora');
@@ -94,6 +94,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // Bobina AD roda na P2 (04/12/2026) e na P3 (10/12/2026, Gustavo).
     if (ad && !PA_MILHEIRO.maquinas.includes(destino))
       return jsonErr(res, 400, `A ${bid} é bobina alta densidade: só roda na ${PA_MILHEIRO.maquinas.join(' ou na ')}.`);
+    // P3 só corta 40x50: bobina de outra largura não monta nela (10/12/2026).
+    const semFormato = larguraNaoServe(destino, e);
+    if (semFormato) return jsonErr(res, 400, semFormato, { largura_nao_serve: true });
     // Quem bipou é quem vai cortar a bobina (29/09/2026, Gustavo): sem nome
     // o aproveitamento por operador fica vazio, então é obrigatório. Saiu em
     // 19/10/2026 (Vinicius) e VOLTOU em 13/11/2026 (Gustavo).
@@ -1062,10 +1065,16 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // ?fechado=1 (01/10/2026): o último turno que FECHOU — é o resumo que a
     // tela mostra logo depois de encerrar ou trocar o turno.
     const soFechado = parsed.query.fechado === '1';
+    // Só as sacoleiras que fecharam NESSE encerramento (mesmo `fim`): com a P3
+    // (10/12/2026) uma máquina pode ter fechado o último turno dela ontem, e
+    // ele entrava no resumo e no total de hoje (revisor de 1dbd9e5).
+    const ultimoFim = soFechado
+      ? (db.prepare(`SELECT MAX(fim) f FROM turnos_corte WHERE fim IS NOT NULL`).get() || {}).f : null;
     const sacoleiras = PA_MAQUINAS.map(maq => {
-      const t = (soFechado
+      let t = (soFechado
         ? db.prepare(`SELECT * FROM turnos_corte WHERE maquina = ? AND fim IS NOT NULL ORDER BY fim DESC, id DESC LIMIT 1`).get(maq)
         : db.prepare(`SELECT * FROM turnos_corte WHERE maquina = ? ORDER BY (fim IS NULL) DESC, inicio DESC, id DESC LIMIT 1`).get(maq)) || null;
+      if (soFechado && t && t.fim !== ultimoFim) t = null;
       const ini = t ? t.inicio : hoje0, fim = (t && t.fim) || agora;
       const bobinas = db.prepare(
         `SELECT id, cor, tipo_bobina, largura, peso, baixa_em, baixa_operador AS operador, bling_pedido_id AS pedido,

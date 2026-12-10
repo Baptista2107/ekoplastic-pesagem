@@ -122,6 +122,9 @@ function texto() {
                                     { sacoleira: 'P2', turno: { turno: 'C', atrasado: at(139) } }] };
   ok(T.textoTurnoAtrasado(tc, esc) === 'TURNO C PASSOU DAS 06:00 NA P1 E P2 (há 2h 20min)', 'as duas no C: uma frase, o maior atraso',
      T.textoTurnoAtrasado(tc, esc));
+  const tc3 = { turnos, sacoleiras: [...tc.sacoleiras, { sacoleira: 'P3', turno: { turno: 'C', atrasado: at(30) } }] };
+  ok(T.textoTurnoAtrasado(tc3, esc) === 'TURNO C PASSOU DAS 06:00 NA P1, P2 E P3 (há 2h 20min)', 'as três no C (P3, 10/12): "P1, P2 E P3"',
+     T.textoTurnoAtrasado(tc3, esc));
   const so1 = { turnos, sacoleiras: [{ sacoleira: 'P1', turno: { turno: 'C', atrasado: at(20) } },
                                      { sacoleira: 'P2', turno: { turno: 'A', atrasado: null } }] };
   ok(T.textoTurnoAtrasado(so1, esc) === 'TURNO C PASSOU DAS 06:00 NA P1 (há 20 min)', 'só a P1 atrasada: o texto diz P1', T.textoTurnoAtrasado(so1, esc));

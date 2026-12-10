@@ -98,11 +98,10 @@
   .sacs-grande.tres .sac .s-corte{font-size:19px;}
   .sacs-grande.tres .sac .s-corte small{font-size:10px;}
   .sacs-grande.tres .sac .s-kg{font-size:15px;}
-  .sacs-grande.tres .sac .s-info{font-size:10px;}
+  .sacs-grande.tres .sac .s-info{font-size:10px; margin-top:2px;}
   .sacs-grande.tres .sac .s-vazia{font-size:16px;}
   .sacs-grande.tres .sac .s-fim{font-size:12px; padding:3px 2px; min-height:34px; margin-top:4px; line-height:1.1;}
   .sacs-grande.tres .sac .s-acabou{font-size:14px; min-height:40px;}
-  .sacs-grande.tres .sac .s-info{margin-top:2px;}
   .sacs.tres .sac.bipe{padding:10px 4px; gap:6px;}
   .sacs.tres .sac.bipe .bp-ic{font-size:30px;}
   .sacs.tres .sac.bipe .bp-t, .sacs.tres .sac.bipe.perigo .bp-t{font-size:16px; letter-spacing:0;}
@@ -127,6 +126,8 @@
   .destinos .btn{display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:72px; line-height:1.15;}
   .destinos .btn b{font-size:22px;}
   .destinos .btn span{font-size:12px; font-weight:700; opacity:.8; margin-top:3px;}
+  .destinos.tres{gap:6px;} .destinos.tres .btn{padding:8px 4px; min-width:0;}
+  .destinos.tres .btn span{overflow-wrap:anywhere; text-align:center;}
 
   /* Turno — só aparece com o Bling ligado */
   .turnos{display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;}
@@ -465,7 +466,8 @@ async function onLeu(codigo){
       // montada fica bloqueada até alguém tocar "✓ Bobina finalizou" nela.
       // Bobina AD: só nas sacoleiras que cortam milheiro (P2 e P3 desde
       // 10/12/2026); o servidor diz qual aceita (aceita_ad).
-      const semAD=b.bobina_ad && !(ABERTAS.find(a=>a.sacoleira===p)||{}).aceita_ad;
+      const ab=ABERTAS.find(a=>a.sacoleira===p);
+      const semAD=b.bobina_ad && !(ab?ab.aceita_ad:['P2','P3'].includes(p));   // sem leitura: a regra de 10/12
       const sub=semAD?'não roda AD':!comTurno.includes(p)?'sem turno':m?('ocupada · '+esc(m.id)):'livre';
       const pode=comTurno.includes(p) && !m && !semAD;
       return '<button class="btn '+(m?'btn-cinza':'btn-verde')+' btn-destino" data-destino="'+p+'" onclick="confirmarBaixa(\''+p+'\')"'+
@@ -487,7 +489,7 @@ async function onLeu(codigo){
         (b.refugo?'<div class="l-orig" style="color:#ffaa00;font-weight:700;">'+(b.bobina_ad?'SOBRA':'REFUGO')+' · '+fmtKg(b.refugo.peso)+' · veio da '+esc(b.refugo.destino_antes||'—')+'</div>':'')+
         '<div class="l-orig">'+orig+'</div>'+
         '<div class="l-per">MONTAR NA SACOLEIRA</div>'+
-        '<div class="destinos" style="grid-template-columns:repeat('+SACS().length+',1fr)">'+SACS().map(botao).join('')+'</div>'+
+        '<div class="destinos'+(SACS().length>2?' tres':'')+'" style="grid-template-columns:repeat('+SACS().length+',minmax(0,1fr))">'+SACS().map(botao).join('')+'</div>'+
         (atrasoBip?'<div class="l-atraso">‼️ '+atrasoBip+'. Bobina montada ali entra no turno que já acabou: peça ao supervisor para encerrar o turno antes.</div>':'')+
         (comTurno.some(p=>(ABERTAS.find(a=>a.sacoleira===p)||{}).bobina)?
           '<div class="l-orig" style="color:var(--ambar);font-weight:700;margin-top:10px">Sacoleira ocupada: antes de bipar a nova, toque em <b>✓ Bobina finalizou</b> no card dela.</div>':'')+
@@ -962,8 +964,9 @@ async function carregarSacoleiras(){
       // O operador já vem ao coletor dar os fardos; confirma antes de gravar.
       '<div class="s-bts">'+
       '<button class="btn btn-verde s-fim s-acabou" onclick="finalizar(\''+a.sacoleira+'\')">✓ <span class="s-pre">Bobina </span>finalizou</button>'+
-      // Bobina AD: formato fixo — sem Trocar formato.
-      (a.bobina_ad?'':'<button class="btn btn-cinza s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')"'+(f.aguardando_setup?' disabled':'')+'>Trocar formato</button>')+
+      // Bobina AD: formato fixo — sem Trocar formato. Máquina de um formato só
+      // (P3 = 40x50, 10/12/2026) também não tem para onde trocar.
+      (a.bobina_ad||(a.formatos_maquina||[]).length<2?'':'<button class="btn btn-cinza s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')"'+(f.aguardando_setup?' disabled':'')+'>Trocar formato</button>')+
       // "Encerrar bobina" SAIU (05/10/2026, Gustavo): em 03/10 a E0001779 e a
       // E0001784 foram encerradas por engano no lugar do fim de turno, e a 1784
       // seguiu rodando no turno seguinte. A bobina acaba pela TROCA (bipar a

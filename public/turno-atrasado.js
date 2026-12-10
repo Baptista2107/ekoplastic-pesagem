@@ -24,6 +24,10 @@
   // "TURNO C PASSOU DAS 06:00 NA P1 E P2 (há 2h 20min)"; vários turnos
   // atrasados ao mesmo tempo, separados por " · ". Nenhum → ''.
   // tc = { sacoleiras: [{ sacoleira, turno }], turnos: [{ codigo, label }] }
+  // ['P1','P2','P3'] → 'P1, P2 E P3' (P3 desde 10/12/2026); duas → 'P1 E P2'
+  function juntarE(l) {
+    return l.length > 1 ? l.slice(0, -1).join(', ') + ' E ' + l[l.length - 1] : (l[0] || '');
+  }
   function textoTurnoAtrasado(tc, esc, so) {
     if (!tc || !Array.isArray(tc.sacoleiras)) return '';
     var lb = function (c) {
@@ -41,7 +45,7 @@
     });
     return grupos.map(function (g) {
       return esc(String(lb(g.turno)).toUpperCase()) + ' PASSOU DAS ' + esc(g.a.fim_hora) +
-        ' NA ' + g.sacs.map(esc).join(' E ') + ' (' + haMin(g.a.minutos) + ')';
+        ' NA ' + juntarE(g.sacs.map(esc)) + ' (' + haMin(g.a.minutos) + ')';
     }).join(' · ');
   }
 
