@@ -15,16 +15,20 @@
 //   4. leitura da P3 com mais de 60 min: "atrasada" (clp_velho), comprimento
 //      ignorado, formato segue 40x50 pela bobina.
 //   5. "CORTANDO SEM BOBINA BIPADA" na P3: só com leitura de depois do
-//      ✓ Bobina finalizou (+2 min), operando, sacos/min > 0 e não atrasada.
+//      ✓ Bobina finalizou (+2 min), operando, sacos/min > 0 e não atrasada
+//      (60 min, provado com o finalizou de 3 h atrás). A P3 sumindo da
+//      resposta com o bipe pedido: sem alarme.
 //   6. bobina AD na P3: formato fixo 38x48, o CLP (480 → 390 mm) não muda
 //      nada nem dá "MUDOU O SETUP".
 //   7. depois da AD, a bobina da extrusão com o CLP ainda em 480 e depois
 //      em 505: 40x50 o tempo todo, sem "MUDOU O SETUP".
-//   8. VPS fora (erro) e a P3 sumindo da resposta: a tela segue, sem alarme.
+//   8. VPS com erro ({ok:false}) e VPS fora (conexão recusada): a tela
+//      segue, sem alarme.
 // ════════════════════════════════════════════════════════════════════
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const http = require('node:http');
+const fs   = require('node:fs');
 const path = require('node:path');
 const os   = require('node:os');
 
@@ -183,13 +187,13 @@ const fmt = s => (s && s.bobina && s.bobina.formato) || {};
        'leitura da P3 de 61 min atrás: atrasada (clp_velho), comprimento ignorado, 40x50 pela bobina', f3);
 
     // ── 5. CORTANDO SEM BOBINA na P3 ────────────────────────────────
-    ler('P3', 505);
+    ler('P3', 505, {}, 30);   // 30 s depois do finalizou: dentro da folga de 2 min
     r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P3', fardos: 3, soltos: 0, formato: '40x50', formato_origem: 'sugerido',
                                                  formato_proximo: '40x50', acabou: true, operador: 'HOZANA' });
     ok(r.status === 200 && r.body.formato_proximo === '40x50', '✓ Bobina finalizou na P3 (próxima 40x50)', r.body);
     a = await abertas();
     ok(a.P3.aguardando_bipe === true && a.P3.formato_proximo === '40x50' && a.P3.cortando_sem_bobina === false,
-       'P3 pede o bipe; leitura de antes do finalizou não dá alarme', a.P3);
+       'P3 pede o bipe; leitura de 30 s depois do finalizou (folga de 2 min) não dá alarme', a.P3);
     ler('P3', 505, { operando: 1, sacos_min: 580 }, 180);
     a = await abertas();
     ok(a.P3.cortando_sem_bobina === true, 'leitura de 3 min depois do finalizou, operando: "CORTANDO SEM BOBINA BIPADA" na P3', a.P3);
@@ -199,9 +203,20 @@ const fmt = s => (s && s.bobina && s.bobina.formato) || {};
     ler('P3', 505, { operando: 1, sacos_min: 0 }, 182);
     a = await abertas();
     ok(a.P3.cortando_sem_bobina === false, 'P3 "operando" com 0 sacos/min: sem alarme', a.P3);
+    // Regra dos 60 min isolada da folga de 2 min: o finalizou passa a ser de
+    // 3 h atrás, então as leituras abaixo são todas de DEPOIS dele.
+    comBanco(db => {
+      const k = 'proxima_bobina_P3';
+      const px = JSON.parse(db.prepare(`SELECT valor FROM config WHERE chave = ?`).get(k).valor);
+      px.em = new Date(Date.now() - 3 * 3600e3).toISOString();
+      db.prepare(`UPDATE config SET valor = ? WHERE chave = ?`).run(JSON.stringify(px), k);
+    });
+    ler('P3', 505, { operando: 1, sacos_min: 580 }, -59 * 60);
+    a = await abertas();
+    ok(a.P3.cortando_sem_bobina === true, 'finalizou de 3 h atrás, leitura de 59 min atrás, operando: alarme', a.P3);
     ler('P3', 505, { operando: 1, sacos_min: 580 }, -61 * 60);
     a = await abertas();
-    ok(a.P3.cortando_sem_bobina === false, 'leitura atrasada (61 min) da P3: sem alarme', a.P3);
+    ok(a.P3.cortando_sem_bobina === false, 'mesma coisa com leitura de 61 min atrás (atrasada): sem alarme', a.P3);
     delete leituras.P3;
     a = await abertas();
     ok(a.status === 200 && a.P3.aguardando_bipe === true && a.P3.cortando_sem_bobina === false && a.P3.clp === null,
@@ -244,12 +259,19 @@ const fmt = s => (s && s.bobina && s.bobina.formato) || {};
     ok(a.status === 200 && a.body.clp_erro && a.P3.clp === null && fmt(a.P3).sugerido === '40x50' && !fmt(a.P3).setup_detectado,
        'VPS com erro: tela segue (clp_erro), P3 em 40x50 pela bobina, sem alarme', { erro: a.body.clp_erro, f: fmt(a.P3) });
     vpsErro = false;
+    // VPS fora de verdade: conexão recusada (o catch de clpSacoleiras).
+    await new Promise(res => clpSrv.close(res)); clpSrv = null;
+    a = await abertas();
+    ok(a.status === 200 && a.body.clp_erro && a.P3.clp === null && fmt(a.P3).sugerido === '40x50' && !fmt(a.P3).setup_detectado,
+       'VPS fora (conexão recusada): tela segue (clp_erro), P3 em 40x50 pela bobina, sem alarme', { erro: a.body.clp_erro, f: fmt(a.P3) });
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);
   } finally {
     try { servidor && servidor.kill('SIGKILL'); } catch (e) {}
     try { clpSrv && clpSrv.close(); } catch (e) {}
     await sleep(500);
+    for (const p of [TMP_DB, TMP_DB + '-wal', TMP_DB + '-shm', TMP_LOGS])
+      try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) {}
   }
   console.log(`\n${passou} ok, ${falhou} falha(s)\n`);
   process.exit(falhou ? 1 : 0);
