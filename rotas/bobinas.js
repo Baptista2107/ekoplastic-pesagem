@@ -2,7 +2,7 @@
 //  ROTAS — coletor das sacoleiras (bobinas, turnos do corte, inventário)
 // ════════════════════════════════════════════════════════════════════
 
-const { CAPAS_CATALOGO, OUTRAS_BOBINA_MIN_KG, PA_FORMATOS_POR_MAQUINA } = require('../lib/config');
+const { CAPAS_CATALOGO, OUTRAS_BOBINA_MIN_KG, PA_FORMATOS_POR_MAQUINA, PA_MAQUINAS, PA_MILHEIRO } = require('../lib/config');
 const { dataLocalISO, hashSenha, logDesvio, logI, logW, rangeUTCdoDiaLocal } = require('../lib/log');
 const { configGet, configSet, db, dbStmts, makeTransaction } = require('../lib/db');
 const { getToken, proxyChamada } = require('../lib/bling');
@@ -87,12 +87,13 @@ async function rotasBobinas(req, res, parsed, pathname) {
       });
     }
 
-    // Sacoleira de destino: obrigatória e só P1/P2 — é a chave que liga a
-    // bobina aos fardos daquela máquina (o fardo grava `maquina` P1/P2).
+    // Sacoleira de destino: obrigatória e só P1/P2/P3 — é a chave que liga a
+    // bobina aos fardos daquela máquina (o fardo grava `maquina`).
     const destino = normalizarDestinoBobina(body.destino);
-    if (!destino) return jsonErr(res, 400, 'Escolha a sacoleira de destino (P1 ou P2)');
-    // Bobina AD roda só na P2 (04/12/2026, Gustavo).
-    if (ad && destino !== 'P2') return jsonErr(res, 400, `A ${bid} é bobina alta densidade: só roda na P2.`);
+    if (!destino) return jsonErr(res, 400, `Escolha a sacoleira de destino (${PA_MAQUINAS.join(', ')})`);
+    // Bobina AD roda na P2 (04/12/2026) e na P3 (10/12/2026, Gustavo).
+    if (ad && !PA_MILHEIRO.maquinas.includes(destino))
+      return jsonErr(res, 400, `A ${bid} é bobina alta densidade: só roda na ${PA_MILHEIRO.maquinas.join(' ou na ')}.`);
     // Quem bipou é quem vai cortar a bobina (29/09/2026, Gustavo): sem nome
     // o aproveitamento por operador fica vazio, então é obrigatório. Saiu em
     // 19/10/2026 (Vinicius) e VOLTOU em 13/11/2026 (Gustavo).
@@ -328,7 +329,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // cor do produto acabado — a tela mostra na bobina atual e pré-seleciona
     // no modal dos fardos. Sem CLP a sugestão vem vazia e a tela pede.
     const clp = await clpSacoleiras();
-    const sacoleiras = ['P1', 'P2'].map(p => {
+    const sacoleiras = PA_MAQUINAS.map(p => {
       const a = bobinaAbertaNa(p);
       const px = a ? null : proximaBobinaNa(p);
       const leitura = clp.dados ? clp.dados[p] : null;
@@ -352,6 +353,8 @@ async function rotasBobinas(req, res, parsed, pathname) {
         // corrigir partes de outras bobinas.
         permitidos: (a && ehBobinaAD(a)) ? (fmt.permitidos || []) : (PA_FORMATOS_POR_MAQUINA[p] || []),
         formatos_maquina: PA_FORMATOS_POR_MAQUINA[p] || [],
+        // onde a bobina AD pode montar (P2 e P3): a tela trava o botão das outras
+        aceita_ad: PA_MILHEIRO.maquinas.includes(p),
         ...(a && ehBobinaAD(a) ? { bobina_ad: true } : {}),
         // ✓ Bobina finalizou com a próxima por bipar (20/10/2026): a tela
         // mostra o aviso grande; vermelho se a máquina voltou a cortar.
@@ -374,7 +377,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
   // GET: o turno aberto de cada sacoleira e os últimos registros.
   if (pathname === '/bobinas/turno-corte' && req.method === 'GET') {
     // atrasado (17/11/2026): turno aberto que passou da hora de fim → aviso no card.
-    const sacoleiras = ['P1', 'P2'].map(p => {
+    const sacoleiras = PA_MAQUINAS.map(p => {
       const t = turnoCorteAberto(p);
       return { sacoleira: p, turno: t ? { ...t, atrasado: turnoCorteAtrasado(t) } : null };
     });
@@ -404,7 +407,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
       }
     }
     const maqs = lerMaquinasCorte(body.maquinas);
-    if (!maqs) return jsonErr(res, 400, 'Escolha a sacoleira (P1, P2 ou as duas)');
+    if (!maqs) return jsonErr(res, 400, `Escolha a sacoleira (${PA_MAQUINAS.join(', ')})`);
     const operador = (body.operador ? String(body.operador).trim().slice(0, 80) : null) || null;
     const agora = new Date().toISOString();
     const fechar = db.prepare(
@@ -510,7 +513,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
 
   // Finalizar: a bobina saiu da sacoleira SEM outra no lugar (máquina
   // parou, acabou o pedido). Fecha a aberta com os fardos que ela deu.
-  // Body { sacoleira: 'P1'|'P2', fardos, operador }.
+  // Body { sacoleira: 'P1'|'P2'|'P3', fardos, operador }.
   // Desfazer: a leitura saiu errada e a bobina registrada NÃO é a que foi
   // para a máquina (28/09/2026: o leitor leu R… pela metade, o app de então
   // completou com "E" e apontou E0001674). A bobina volta para o estoque.
@@ -823,7 +826,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
   if (pathname === '/bobinas/finalizar' && req.method === 'POST') {
     let body; try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
     const sac = normalizarDestinoBobina(body.sacoleira);
-    if (!sac) return jsonErr(res, 400, 'Sacoleira inválida (P1 ou P2)');
+    if (!sac) return jsonErr(res, 400, `Sacoleira inválida (${PA_MAQUINAS.join(', ')})`);
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina aberta`);
     if (lerFardos(body.fardos) === null) return jsonErr(res, 400, `Informe quantos ${ehBobinaAD(a) ? 'milheiros' : 'fardos'} a bobina ${a.id} deu`);
@@ -876,7 +879,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
   if (pathname === '/bobinas/trocar-formato' && req.method === 'POST') {
     let body; try { body = await lerBodyJson(req); } catch(e) { return jsonErr(res, 400, e.message); }
     const sac = normalizarDestinoBobina(body.sacoleira);
-    if (!sac) return jsonErr(res, 400, 'Sacoleira inválida (P1 ou P2)');
+    if (!sac) return jsonErr(res, 400, `Sacoleira inválida (${PA_MAQUINAS.join(', ')})`);
     const a = bobinaAbertaNa(sac);
     if (!a) return jsonErr(res, 409, `A Sacoleira ${sac} não tem bobina montada`);
     if (ehBobinaAD(a))
@@ -1059,7 +1062,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     // ?fechado=1 (01/10/2026): o último turno que FECHOU — é o resumo que a
     // tela mostra logo depois de encerrar ou trocar o turno.
     const soFechado = parsed.query.fechado === '1';
-    const sacoleiras = ['P1', 'P2'].map(maq => {
+    const sacoleiras = PA_MAQUINAS.map(maq => {
       const t = (soFechado
         ? db.prepare(`SELECT * FROM turnos_corte WHERE maquina = ? AND fim IS NOT NULL ORDER BY fim DESC, id DESC LIMIT 1`).get(maq)
         : db.prepare(`SELECT * FROM turnos_corte WHERE maquina = ? ORDER BY (fim IS NULL) DESC, inicio DESC, id DESC LIMIT 1`).get(maq)) || null;

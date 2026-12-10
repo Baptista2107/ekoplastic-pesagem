@@ -1,6 +1,6 @@
 """Teste de navegador da bobina alta densidade no coletor (04/12/2026, Gustavo).
 
-A bobina AD (etiqueta O, comprada da IKATUPLAST) monta SÓ na P2, com formato
+A bobina AD (etiqueta O, comprada da IKATUPLAST) monta na P2 (e na P3 desde 10/12), com formato
 fixo (1,52 → 38x48), conta MILHEIROS (sem soltos) e não tem Trocar formato; o
 REFUGO dela se chama "♻ Sobrou bobina" (08/12/2026). Sobe o server.js de verdade com banco temporário (nada do Mini PC),
 cria as bobinas, abre o turno pela API e dirige a tela no Chromium da VPS. Não
@@ -119,7 +119,8 @@ def rodada(pw, larg, alt, porta):
         bts = [x.strip() for x in card.locator(".s-bts button").all_inner_texts()] if card.count() else []
         ok("ALTA DENSIDADE" in txt and "38 × 48" in txt, f"[{larg}] card da P2: ALTA DENSIDADE cortando 38 × 48")
         # 08/12/2026 (Gustavo): a sobra da AD volta como as outras → "♻ Sobrou bobina"
-        ok(bts == ["✓ Bobina finalizou", "♻ Sobrou bobina"],
+        # com 3 sacoleiras (P3, 10/12/2026) o "Bobina" some do botão
+        ok(bts == ["✓ finalizou", "♻ Sobrou bobina"],
            f"[{larg}] card da AD: ✓ Bobina finalizou e ♻ Sobrou bobina, sem Trocar formato: {bts}")
         ok(larga(), f"[{larg}] nada passa da largura com a AD montada")
         pg.screenshot(path=str(OUT / f"ad_{larg}x{alt}_montada.png"))
@@ -178,7 +179,7 @@ def rodada(pw, larg, alt, porta):
         montar("E9980001", "CARINE")
         card = pg.locator(".sac.ativa").first
         bts = [x.strip() for x in card.locator(".s-bts button").all_inner_texts()] if card.count() else []
-        ok(bts == ["✓ Bobina finalizou", "Trocar formato", "♻ REFUGO"] and "ALTA DENSIDADE" not in card.inner_text(),
+        ok(bts == ["✓ finalizou", "Trocar formato", "♻ REFUGO"] and "ALTA DENSIDADE" not in card.inner_text(),
            f"[{larg}] bobina E: Trocar formato e REFUGO de volta: {bts} · E9980001={etq('E9980001')} · "
            f"sacs={pg.locator('#sacs').inner_text()[:200]!r}")
         # 7a. corrigir a parte da AD com a E montada: só 38x48, sem "Outro"

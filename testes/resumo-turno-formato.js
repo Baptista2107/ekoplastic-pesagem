@@ -141,9 +141,12 @@ function criarBobina(db, id, seq, peso, largura) {
       parciais: { P1: { fardos: 1 }, P2: { fardos: 3 } } });
     ok(r.status === 200 && r.body.encerrados.length === 2, 'troca C → EXTRA nas duas', r.body);
     r = await req('GET', '/bobinas/do-turno?fechado=1');
-    ok(r.body.sacoleiras.every(s => s.turno && s.turno.turno === 'C'), 'resumo depois da troca é do turno C que fechou', r.body.sacoleiras.map(s => s.turno));
+    // o cenário roda na P1 e na P2; a P3 (10/12/2026) vem sem turno
+    const p12 = l => l.filter(s => s.sacoleira !== 'P3');
+    ok(p12(r.body.sacoleiras).every(s => s.turno && s.turno.turno === 'C'), 'resumo depois da troca é do turno C que fechou', r.body.sacoleiras.map(s => s.turno));
+    ok(r.body.sacoleiras.some(s => s.sacoleira === 'P3' && !s.turno), 'P3 aparece no resumo, sem turno', r.body.sacoleiras.map(s => s.sacoleira));
     r = await req('GET', '/bobinas/do-turno');
-    ok(r.body.sacoleiras.every(s => s.turno && s.turno.turno === 'EXTRA' && !s.turno.fim), 'sem ?fechado continua o turno aberto');
+    ok(p12(r.body.sacoleiras).every(s => s.turno && s.turno.turno === 'EXTRA' && !s.turno.fim), 'sem ?fechado continua o turno aberto');
 
     // corrigir os SOLTOS do turno A da P2 (0 → 2): a parte A ganha 2 pc e a
     // parte seguinte da P2 (turno C, 3 fardos = 15 pc) perde os 2 que agora

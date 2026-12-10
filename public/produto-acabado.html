@@ -90,7 +90,7 @@
   .block { margin-bottom: 0; }
 
   /* Máquina */
-  .maq-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .maq-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }   /* P1 P2 P3 */
   .maq-btn {
     padding: 8px 6px; border-radius: 11px; border: 2px solid var(--border); background: var(--panel);
     color: var(--text); font-size: 18px; font-weight: 900; letter-spacing: 1px; cursor: pointer; text-align: center;
@@ -509,8 +509,9 @@ const CORES = [
   { key: 'REC', nome: 'Colorida', dot: '#2eb82e', texto: '#04220a' },   // colorida = verde
 ];
 const FORMATOS = ['30x40','30x45','33x46','35x45','40x50','42x53','50x60','60x80','80x100'];
-// Sacola de MILHEIRO (04/12/2026, Gustavo): da bobina alta densidade, só na
-// P2, Preta ou Verde (a cor da bobina), contada em milheiros (pacote de 1.000).
+// Sacola de MILHEIRO (04/12/2026, Gustavo): da bobina alta densidade, na P2
+// e na P3 (10/12/2026), Preta ou Verde (a cor da bobina), contada em milheiros
+// (pacote de 1.000).
 const FORMATOS_MIL = ['38x48', '29x39'];
 const CORES_MIL = [
   { key: 'MILPT',  nome: 'Preta', dot: '#3a3a3a' },
@@ -518,12 +519,13 @@ const CORES_MIL = [
 ];
 const ehMil = f => FORMATOS_MIL.includes(f);
 const QUICK_MIL = [1, 2, 3, 4, 5, 10, 15, 20];
-const MAQUINAS = ['P1', 'P2'];
+const MAQUINAS = ['P1', 'P2', 'P3'];
 // Trava máquina × formato: cada máquina só produz os formatos da sua lista.
-// 40x50 é o único formato comum às duas.
+// 40x50 é o único formato comum a todas (P3 desde 10/12/2026, Gustavo).
 const FORMATOS_POR_MAQUINA = {
   P1: ['40x50', '50x60', '60x80', '80x100'],
   P2: ['30x40', '30x45', '33x46', '35x45', '40x50', '42x53', ...FORMATOS_MIL],
+  P3: ['40x50', ...FORMATOS_MIL],
 };
 function formatoPermitido(mq, f) {
   if (!mq) return true;                     // sem máquina escolhida, não bloqueia ainda

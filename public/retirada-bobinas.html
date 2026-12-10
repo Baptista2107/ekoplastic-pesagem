@@ -88,6 +88,26 @@
   .sacs-grande .sac .s-bts{margin-top:auto; padding-top:6px; display:flex; flex-direction:column;}
   .sacs-grande .sac .s-fim{min-height:44px; font-size:14px; padding:4px 6px; border-radius:12px; margin-top:6px; line-height:1.15;}
   .sacs-grande .sac .s-acabou{min-height:52px; font-size:16px;}
+  /* 10/12/2026 (Gustavo): a P3 entrou — três cards lado a lado em 360 px.
+     Some o "SACOLEIRA" do topo (fica só P1/P2/P3) e as letras encolhem. */
+  .sacs.tres{grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;}
+  .sacs.tres .s-pre{display:none;}
+  .sacs-grande.tres .sac{padding:6px;}
+  .sacs-grande.tres .sac .s-top{font-size:16px; letter-spacing:.5px; color:var(--txt);}
+  .sacs-grande.tres .sac .s-mat{font-size:13px;}
+  .sacs-grande.tres .sac .s-corte{font-size:19px;}
+  .sacs-grande.tres .sac .s-corte small{font-size:10px;}
+  .sacs-grande.tres .sac .s-kg{font-size:15px;}
+  .sacs-grande.tres .sac .s-info{font-size:10px;}
+  .sacs-grande.tres .sac .s-vazia{font-size:16px;}
+  .sacs-grande.tres .sac .s-fim{font-size:12px; padding:3px 2px; min-height:34px; margin-top:4px; line-height:1.1;}
+  .sacs-grande.tres .sac .s-acabou{font-size:14px; min-height:40px;}
+  .sacs-grande.tres .sac .s-info{margin-top:2px;}
+  .sacs.tres .sac.bipe{padding:10px 4px; gap:6px;}
+  .sacs.tres .sac.bipe .bp-ic{font-size:30px;}
+  .sacs.tres .sac.bipe .bp-t, .sacs.tres .sac.bipe.perigo .bp-t{font-size:16px; letter-spacing:0;}
+  .sacs.tres .sac.bipe .bp-f b{font-size:18px;}
+  .sacs.tres .sac .s-alerta{font-size:15px;}
   .sec-tit.abre{cursor:pointer; padding:12px; margin:22px 0 10px; background:var(--panel); border:1.5px solid var(--border); border-radius:12px; align-items:center;}
   .sec-tit.abre .seta{font-size:16px; letter-spacing:0; margin-left:8px;}
 
@@ -243,6 +263,12 @@
   .tc-txt b.sem{color:var(--ambar);}
   .tc-txt small{font-size:13px; font-weight:700; letter-spacing:0; color:var(--muted);}
   .tc-linha .btn{flex:0 0 auto; min-height:48px; font-size:15px; padding:8px 14px;}
+  /* Iniciar E Encerrar juntos (uma sacoleira sem turno, P3 em 10/12/2026):
+     o texto ocupa a linha toda e os dois botões vão para baixo, lado a lado. */
+  .tc-linha.dois{flex-wrap:wrap; gap:8px;}
+  .tc-linha.dois .tc-txt{flex:1 0 100%;}
+  .tc-linha.dois .btn{flex:1 1 0; min-height:40px; padding:6px; font-size:14px;}
+  .tc-linha.dois .tc-txt b{font-size:16px;}
   /* 17/11/2026 (Gustavo): turno que passou da hora sem "Encerrar turno" — o
      card inteiro avisa, piscando, até alguém encerrar. */
   .tc.atrasado{border-color:var(--vermelho); animation:tc-pisca 1.2s ease-in-out infinite;}
@@ -339,6 +365,10 @@ let bobinaAtual=null;      // bobina lida, aguardando a sacoleira
 let BLING=false;           // a baixa cria pedido no Bling? (config baixa_bobina_bling)
 let TURNOS=[], TURNO=null; // só usados com o Bling ligado
 let ABERTAS=[];            // [{sacoleira, bobina|null}] — o que está montado agora
+// As sacoleiras vêm do servidor (P3 entrou em 10/12/2026); sem leitura, as três.
+const SACS=()=>ABERTAS.length?ABERTAS.map(a=>a.sacoleira):['P1','P2','P3'];
+// ['P1','P2','P3'] → 'P1, P2 e P3'
+const listaE=l=>l.length>1?l.slice(0,-1).join(', ')+' e '+l[l.length-1]:(l[0]||'');
 let MODO='sac';            // 'sac' (entrada na sacoleira) | 'inv' (inventário)
 let enviando=false;
 let VIGIA_VERSAO=null;  // public/versao-tela.js (08/12/2026)
@@ -433,9 +463,11 @@ async function onLeu(codigo){
       const m=(ABERTAS.find(a=>a.sacoleira===p)||{}).bobina;
       // 16/10/2026 (Vinicius): a bipagem só INICIA bobina. Sacoleira com bobina
       // montada fica bloqueada até alguém tocar "✓ Bobina finalizou" nela.
-      const soP2=b.bobina_ad && p!=='P2';
-      const sub=soP2?'AD só na P2':!comTurno.includes(p)?'sem turno':m?('ocupada · '+esc(m.id)):'livre';
-      const pode=comTurno.includes(p) && !m && !soP2;
+      // Bobina AD: só nas sacoleiras que cortam milheiro (P2 e P3 desde
+      // 10/12/2026); o servidor diz qual aceita (aceita_ad).
+      const semAD=b.bobina_ad && !(ABERTAS.find(a=>a.sacoleira===p)||{}).aceita_ad;
+      const sub=semAD?'não roda AD':!comTurno.includes(p)?'sem turno':m?('ocupada · '+esc(m.id)):'livre';
+      const pode=comTurno.includes(p) && !m && !semAD;
       return '<button class="btn '+(m?'btn-cinza':'btn-verde')+' btn-destino" data-destino="'+p+'" onclick="confirmarBaixa(\''+p+'\')"'+
         (pode?'':' disabled data-semturno="1"')+'><b>'+p+'</b><span>'+sub+'</span></button>';
     };
@@ -455,7 +487,7 @@ async function onLeu(codigo){
         (b.refugo?'<div class="l-orig" style="color:#ffaa00;font-weight:700;">'+(b.bobina_ad?'SOBRA':'REFUGO')+' · '+fmtKg(b.refugo.peso)+' · veio da '+esc(b.refugo.destino_antes||'—')+'</div>':'')+
         '<div class="l-orig">'+orig+'</div>'+
         '<div class="l-per">MONTAR NA SACOLEIRA</div>'+
-        '<div class="destinos">'+botao('P1')+botao('P2')+'</div>'+
+        '<div class="destinos" style="grid-template-columns:repeat('+SACS().length+',1fr)">'+SACS().map(botao).join('')+'</div>'+
         (atrasoBip?'<div class="l-atraso">‼️ '+atrasoBip+'. Bobina montada ali entra no turno que já acabou: peça ao supervisor para encerrar o turno antes.</div>':'')+
         (comTurno.some(p=>(ABERTAS.find(a=>a.sacoleira===p)||{}).bobina)?
           '<div class="l-orig" style="color:var(--ambar);font-weight:700;margin-top:10px">Sacoleira ocupada: antes de bipar a nova, toque em <b>✓ Bobina finalizou</b> no card dela.</div>':'')+
@@ -533,7 +565,7 @@ async function confirmarBaixa(sac){
 const KG_FARDO=25, PC_FARDO=5, KG_PC=KG_FARDO/PC_FARDO;
 // Pacotes → "17 fardos +2 pc" (fardo = 5 pacotes de 5 kg).
 function txtPc(p){ const f=Math.floor(p/PC_FARDO), s=p%PC_FARDO; return f+' fardo'+(f===1?'':'s')+(s?(' +'+s+' pc'):''); }
-// Bobina alta densidade (04/12/2026, Gustavo): só na P2 e conta MILHEIROS
+// Bobina alta densidade (04/12/2026, Gustavo): na P2 e na P3 (10/12/2026) e conta MILHEIROS
 // (pacote de 1.000 sacolas), não fardos de 25 kg nem pacotes soltos.
 function ehAD(b){ return !!b && (b.bobina_ad===true || b.tipo_bobina==='ALTA DENSIDADE' || /^O\d/.test(b.id||'')); }
 function txtMil(n){ n=Number(n)||0; return n+' milheiro'+(n===1?'':'s'); }
@@ -873,19 +905,21 @@ async function carregarSacoleiras(){
     const d=await r.json();
     ABERTAS=(d&&d.sacoleiras)||[];
   }catch(e){ g.innerHTML='<div class="vazio" style="grid-column:1/-1">Não consegui ler as sacoleiras.</div>'; return; }
+  // 3 sacoleiras (P3, 10/12/2026): três colunas compactas, sem rolar no TC60.
+  g.classList.toggle('tres',ABERTAS.length>=3);
   g.innerHTML=ABERTAS.map(a=>{
     const b=a.bobina;
     // 20/10/2026 (Gustavo): depois do ✓ Bobina finalizou, o card inteiro pede o
     // bipe da próxima (some só com o bipe); vermelho se a máquina voltou a cortar.
     if(!b && a.aguardando_bipe){
       if(a.cortando_sem_bobina){ beep(700,0.25); vibrar([200,100,200]); }
-      return '<div class="sac bipe'+(a.cortando_sem_bobina?' perigo':'')+'"><div class="s-top"><span class="dot"></span>SACOLEIRA '+a.sacoleira+'</div>'+
+      return '<div class="sac bipe'+(a.cortando_sem_bobina?' perigo':'')+'"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
         '<div class="bp-ic">'+(a.cortando_sem_bobina?'⚠':'▮▮▮')+'</div>'+
         '<div class="bp-t">'+(a.cortando_sem_bobina?'CORTANDO SEM BOBINA BIPADA':'BIPE A PRÓXIMA BOBINA')+'</div>'+
         '<div class="bp-f">vai cortar<b>'+esc((a.formato_proximo||'?').replace('x',' × '))+'</b></div>'+
         '<div class="bp-d">use o gatilho do coletor</div></div>';
     }
-    if(!b) return '<div class="sac"><div class="s-top"><span class="dot"></span>SACOLEIRA '+a.sacoleira+'</div>'+
+    if(!b) return '<div class="sac"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
                   '<div class="s-vazia">Sem bobina</div></div>';
     // Formato que está sendo cortado agora (sugestão pelo CLP da sacoleira).
     const f=b.formato||{}, cor=(b.cor_pa&&b.cor_pa.nome)||b.cor||'';
@@ -904,7 +938,7 @@ async function carregarSacoleiras(){
       if(MODO==='sac' && !document.querySelector('.modal-fundo')) setTimeout(()=>{
         if(!document.querySelector('.modal-fundo')) trocarFormato(a.sacoleira);
       },0);
-      return '<div class="sac ativa setup-al"><div class="s-top"><span class="dot"></span>SACOLEIRA '+a.sacoleira+'</div>'+
+      return '<div class="sac ativa setup-al"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
         '<div class="s-mat">'+descCurta(b)+'</div>'+
         '<div class="s-alerta">⚠ MUDOU O SETUP<small>'+esc(de)+' → '+esc(para)+
           (sd.mm_antes&&sd.mm_agora?(' ('+Math.round(sd.mm_antes)+' → '+Math.round(sd.mm_agora)+' mm)'):'')+
@@ -914,11 +948,11 @@ async function carregarSacoleiras(){
         '<button class="btn btn-verde s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')">Informar '+esc(de)+'</button></div>';
     }
     if(f.aguardando_setup) corte='<div class="s-corte duvida">trocando formato…<small>'+esc(f.motivo||'')+'</small></div>';
-    else if(f.sugerido) corte='<div class="s-corte">'+esc(f.sugerido.replace('x',' × '))+'<small>cortando · '+esc(cor)+'</small></div>';
+    else if(f.sugerido) corte='<div class="s-corte">'+esc(f.sugerido.replace('x',' × '))+'<small><span class="s-pre">cortando · </span>'+esc(cor)+'</small></div>';
     else if((f.candidatos||[]).length && (f.candidatos||[]).length<(a.permitidos||[]).length)
       corte='<div class="s-corte duvida">'+esc(f.candidatos.map(x=>x.replace('x','×')).join(' ou '))+'<small>'+esc(f.motivo||'')+'</small></div>';
     else corte='<div class="s-corte sem">formato ?<small>'+esc(f.motivo||'sem leitura da sacoleira')+'</small></div>';
-    return '<div class="sac ativa"><div class="s-top"><span class="dot"></span>SACOLEIRA '+a.sacoleira+'</div>'+
+    return '<div class="sac ativa"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
       '<div class="s-mat">'+descCurta(b)+(a.bobina_ad?' · <b>ALTA DENSIDADE</b>':'')+'</div>'+
       corte+
       '<div class="s-kg">'+fmtKg(b.peso)+'</div>'+
@@ -927,7 +961,7 @@ async function carregarSacoleiras(){
       // seguinte trocava as janelas de metros (E0001983 184% × E0001989 20%).
       // O operador já vem ao coletor dar os fardos; confirma antes de gravar.
       '<div class="s-bts">'+
-      '<button class="btn btn-verde s-fim s-acabou" onclick="finalizar(\''+a.sacoleira+'\')">✓ Bobina finalizou</button>'+
+      '<button class="btn btn-verde s-fim s-acabou" onclick="finalizar(\''+a.sacoleira+'\')">✓ <span class="s-pre">Bobina </span>finalizou</button>'+
       // Bobina AD: formato fixo — sem Trocar formato.
       (a.bobina_ad?'':'<button class="btn btn-cinza s-fim" onclick="trocarFormato(\''+a.sacoleira+'\')"'+(f.aguardando_setup?' disabled':'')+'>Trocar formato</button>')+
       // "Encerrar bobina" SAIU (05/10/2026, Gustavo): em 03/10 a E0001779 e a
@@ -1226,10 +1260,14 @@ async function carregarTurnoCorte(){
   if(!abertos.length) txt='<b class="sem">Sem turno aberto</b><small>inicie o turno para bipar</small>';
   else if(!algumSem && abertos.every(s=>s.turno.turno===t0.turno))
     txt='<b>'+esc(lb(t0.turno))+'</b><small>desde '+desde(abertos.map(s=>s.turno.inicio).sort()[0])+'</small>';
-  else txt='<b'+(algumSem?' class="sem"':'')+'>'+TC.sacoleiras.map(s=>s.sacoleira+' '+(s.turno?esc(lb(s.turno.turno)):'sem turno')).join(' · ')+'</b>';
+  else{
+    // agrupado por turno (P3, 10/12/2026): "P1 e P2 Turno C · P3 sem turno"
+    const g={}; TC.sacoleiras.forEach(s=>{ const k=s.turno?esc(lb(s.turno.turno)):'sem turno'; (g[k]=g[k]||[]).push(s.sacoleira); });
+    txt='<b'+(algumSem?' class="sem"':'')+'>'+Object.keys(g).map(k=>listaE(g[k])+' '+k).join(' · ')+'</b>';
+  }
   const atraso=avisoTurnoAtrasado();
   el.className='tc'+(algumSem?' sem':'')+(atraso?' atrasado':'');
-  el.innerHTML='<div class="tc-linha"><div class="tc-txt">TURNO DO CORTE'+txt+'</div>'+
+  el.innerHTML='<div class="tc-linha'+(algumSem&&abertos.length?' dois':'')+'"><div class="tc-txt">TURNO DO CORTE'+txt+'</div>'+
     (algumSem?'<button class="btn btn-verde" onclick="turnoCorte(\'iniciar\')">Iniciar turno</button>':'')+
     (abertos.length?'<button class="btn btn-vermelho" onclick="turnoCorte(\'encerrar\')">Encerrar turno</button>':'')+'</div>'+
     (atraso?'<div class="tc-atraso">‼️ '+atraso+' — ENCERRE O TURNO<small>O supervisor encerra e inicia o próximo. Até lá, o que for bipado e lançado entra no turno que já acabou.</small></div>':'');
@@ -1249,7 +1287,7 @@ async function turnoCorte(acao){
   if(document.getElementById('md-ok')) return;          // toque duplo no botão do card
   const iniciar=acao==='iniciar';
   const abertas=TC.sacoleiras.filter(s=>s.turno).map(s=>s.sacoleira);
-  // 01/10/2026 (Gustavo): turno sempre nas DUAS sacoleiras — sem escolher máquina.
+  // 01/10/2026 (Gustavo): turno sempre em TODAS as sacoleiras — sem escolher máquina.
   // 19/10/2026: o Iniciar não troca turno aberto, só abre onde não há.
   let turno=null; const maqs=iniciar?TC.sacoleiras.filter(s=>!s.turno).map(s=>s.sacoleira):abertas.slice();
   // Encerrar: próximo turno sugerido pelo relógio do Mini PC ('A'/'C'; null =
@@ -1279,7 +1317,7 @@ async function turnoCorte(acao){
   const pintar=()=>{
     fundo.querySelectorAll('#md-turnos .chip').forEach(c=>c.classList.toggle('sel',c.dataset.t===turno));
     fundo.querySelectorAll('#md-proximo .chip').forEach(c=>c.classList.toggle('sel',c.dataset.p===proximo));
-    const alvo=maqs.slice().sort().join(' e ')||'?';
+    const alvo=listaE(maqs.slice().sort())||'?';
     fundo.querySelector('#md-resumo').innerHTML=iniciar
       ? ('Começa <b>'+(turno?esc(lb(turno)):'?')+'</b> na <b>'+alvo+'</b>')
       : ('Encerra o turno da <b>'+alvo+'</b>'+(proximo===undefined?' · <b>toque no próximo turno</b>'
@@ -1295,7 +1333,7 @@ async function turnoCorte(acao){
   ok.onclick=async()=>{
     if(iniciar && !turno){ toast('erro','Toque no turno',3000); return; }
     if(!iniciar && proximo===undefined){ toast('erro','Toque no próximo turno (ou Nenhum)',3000); return; }
-    if(!maqs.length){ toast('erro',iniciar?'As duas sacoleiras já têm turno aberto':'Nenhuma sacoleira com turno aberto',3000); return; }
+    if(!maqs.length){ toast('erro',iniciar?'Todas as sacoleiras já têm turno aberto':'Nenhuma sacoleira com turno aberto',3000); return; }
     const senha=iniciar?null:fundo.querySelector('#md-senha').value.trim();
     if(!iniciar && !senha){ toast('erro','Digite a senha do supervisor',3000); fundo.querySelector('#md-senha').focus(); return; }
     ok.disabled=true;

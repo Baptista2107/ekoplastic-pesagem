@@ -252,7 +252,7 @@ async function p(maq) {
     // 11. só P2, desfazer e inventário
     r = await req('POST', '/bobinas/baixa', { id: 'O9970003', destino: 'P1', operador: 'CARINE', turno: 'A' });
     ok(r.status === 400 && etq('O9970003').status === 'bipada' && !(await p('P1')).bobina,
-       'AD na P1 é recusada (só roda na P2), continua em estoque', r.body);
+       'AD na P1 é recusada (só roda na P2 e na P3), continua em estoque', r.body);
     r = await req('POST', '/bobinas/desfazer', { id: 'O9970004', operador: 'HOZANA' });
     ok(r.status === 200 && etq('O9970004').status === 'bipada', 'desfazer a AD 1,52 da P2 (sem milheiros)', r.body);
     r = await req('POST', '/bobinas/baixa', { id: 'O9970003', destino: 'P2', operador: 'CARINE', turno: 'C' });
@@ -270,6 +270,21 @@ async function p(maq) {
     const e3 = etq('O9970003');
     ok(r.status === 200 && e3.status === 'bipada' && !e3.destino && !(await p('P2')).bobina,
        'desfazer devolve a AD ao estoque e a P2 fica vazia', r.body);
+
+    // 13. P3 (10/12/2026, Gustavo): a AD também roda na P3
+    ok((await p('P3')).aceita_ad === true && (await p('P2')).aceita_ad === true && (await p('P1')).aceita_ad === false,
+       'aceita_ad: P2 e P3 sim, P1 não');
+    r = await req('POST', '/bobinas/turno-corte/iniciar', { senha: SENHA, turno: 'C', maquinas: ['P3'], operador: 'SUP' });
+    ok(r.status === 200, 'turno C iniciado na P3', r.body);
+    r = await req('POST', '/bobinas/baixa', { id: 'O9970003', destino: 'P3', operador: 'CARINE', turno: 'C' });
+    s = await p('P3');
+    ok(r.status === 200 && etq('O9970003').destino === 'P3' && s.bobina && s.bobina.id === 'O9970003'
+       && s.bobina_ad === true && s.bobina.formato.sugerido === '29x39',
+       'AD 1,16 montada na P3 cortando 29x39', { r: r.body, s });
+    r = await req('POST', '/bobinas/desfazer', { id: 'O9970003', operador: 'CARINE' });
+    ok(r.status === 200 && etq('O9970003').status === 'bipada' && !(await p('P3')).bobina,
+       'desfazer devolve a AD da P3 ao estoque', r.body);
+
     r = await req('POST', '/bobinas/inventario/abrir', { operador: 'SUP' });
     r = await req('POST', '/bobinas/inventario/ler', { id: 'O9970003', operador: 'SUP' });
     ok(r.status === 200 && r.body.situacao === 'estoque' && r.body.bobina.largura === '1,16',

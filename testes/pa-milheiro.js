@@ -99,6 +99,18 @@ const nPA = () => { const db = new DatabaseSync(TMP_DB); try { return db.prepare
     ok(r.status === 200 && e3 && e3.sub_tipo === 'fardo' && e3.sku === 'PT.3040.5K' && Number(e3.peso) === 100,
        'fardo da casa: PT 30x40, 4 fardos = 100 kg', r.body);
 
+    // 3b. P3 (10/12/2026, Gustavo): 40x50 da casa + milheiro da bobina AD
+    r = await req('POST', '/produto-acabado/item', { sessao_id: sid, corKey: 'MILVER', formato: '38x48', maquina: 'P3', milheiros: 2 });
+    const e4 = r.body && r.body.etiqueta;
+    ok(r.status === 200 && e4 && e4.sub_tipo === 'milheiro' && e4.maquina === 'P3' && e4.sku === 'MILHEIRO.VERDE.38X48',
+       'P3: milheiro Verde 38x48, 2 milheiros', r.body);
+    r = await req('POST', '/produto-acabado/item', { sessao_id: sid, corKey: 'PT', formato: '40x50', maquina: 'P3', fardos: 2 });
+    const e5 = r.body && r.body.etiqueta;
+    ok(r.status === 200 && e5 && e5.maquina === 'P3' && Number(e5.peso) === 50, 'P3: PT 40x50, 2 fardos = 50 kg', r.body);
+    const antesP3 = nPA();
+    r = await req('POST', '/produto-acabado/item', { sessao_id: sid, corKey: 'PT', formato: '50x60', maquina: 'P3', fardos: 1 });
+    ok(r.status === 400 && nPA() === antesP3, 'P3 recusa 50x60 (é da P1)', r.body);
+
     // 4. Bling (simulação): payload
     r = await req('POST', `/sessoes/${sid}/finalizar`);
     const pl = r.body && r.body.bling && r.body.bling.payload;
@@ -110,6 +122,8 @@ const nPA = () => { const db = new DatabaseSync(TMP_DB); try { return db.prepare
     ok(itV && itV.produto.id === 16745521140 && itV.quantidade === 3, 'Bling: Verde 29x39 na variação 16745521140, quantidade 3', itV);
     ok(itF && itF.quantidade === 100 && itF.produto.id === 16571276024, 'Bling: fardo da casa continua em kg (100)', itF);
     ok(pl && /PRODUÇÃO P2: 100\b/.test(pl.observacoes), 'observação: kg da P2 só com os fardos da casa (100)', pl && pl.observacoes);
+    ok(pl && pl.observacoes === 'PRODUÇÃO P1: 0\nPRODUÇÃO P2: 100\nPRODUÇÃO P3: 50',
+       'observação: uma linha por sacoleira, P3 com os 50 kg do 40x50', pl && pl.observacoes);
     ok(r.body && r.body.resumo && r.body.resumo.ok === true, 'resumo do PA imprime com o milheiro', r.body && r.body.resumo);
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);

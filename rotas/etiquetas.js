@@ -646,7 +646,7 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     if (!sessaoPA) return jsonErr(res, 404, 'Sessão não encontrada');
     if (sessaoPA.tipo !== 'produto-acabado') return jsonErr(res, 400, `Sessão #${sessaoIdPA} não é de produto acabado`);
 
-    // Sacola de MILHEIRO (04/12/2026, Gustavo): só P2, 38x48/29x39, Preta ou
+    // Sacola de MILHEIRO (04/12/2026, Gustavo): P2/P3, 38x48/29x39, Preta ou
     // Verde (a cor da bobina AD), contada em milheiros (pacote de 1.000). O
     // peso ainda não se sabe: kg informado (opcional) fica em peso_bruto só
     // para aprender; peso = 0 para não entrar no kg de PA da casa.
@@ -658,7 +658,7 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
       if (!PA_MILHEIRO.formatos.includes(fmtMil))
         return jsonErr(res, 400, `Sacola de milheiro é ${PA_MILHEIRO.formatos.map(f => f.replace('x', ' × ')).join(' ou ')} (recebido: ${body.formato})`);
       const maqM = String(body.maquina).toUpperCase();
-      if (maqM !== PA_MILHEIRO.maquina) return jsonErr(res, 400, `Sacola de milheiro só sai da ${PA_MILHEIRO.maquina}.`);
+      if (!PA_MILHEIRO.maquinas.includes(maqM)) return jsonErr(res, 400, `Sacola de milheiro só sai da ${PA_MILHEIRO.maquinas.join(' ou da ')}.`);
       const mil = Number(body.milheiros);
       if (!Number.isInteger(mil) || mil < 1 || mil > 999) return jsonErr(res, 400, 'Informe os milheiros (pacotes de 1.000), de 1 a 999');
       let kgM = null;
@@ -696,7 +696,7 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     const fardos = parseInt(body.fardos);
     if (!fardos || fardos < 1) return jsonErr(res, 400, 'fardos deve ser inteiro >= 1');
     const maq = String(body.maquina).toUpperCase();
-    if (!PA_MAQUINAS.includes(maq)) return jsonErr(res, 400, `Máquina inválida: ${body.maquina} (use P1 ou P2)`);
+    if (!PA_MAQUINAS.includes(maq)) return jsonErr(res, 400, `Máquina inválida: ${body.maquina} (use ${PA_MAQUINAS.join(', ')})`);
     // A máquina produz esse formato?
     const permitidosMaq = PA_FORMATOS_POR_MAQUINA[maq];
     if (permitidosMaq && !permitidosMaq.includes(formato)) {
