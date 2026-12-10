@@ -65,3 +65,31 @@ pesagem usa a leitura como usa a da P1 e a da P2. Quem prova é
 ## Não medido
 - O 29x39 na P3 (390 mm) não foi medido em máquina nenhuma.
 - O aproveitamento da P3 só vai existir depois dos primeiros turnos reais.
+
+## Revisto em 2026-12-10: a P3 não pergunta o formato da próxima
+
+Depois do ✓ finalizou, a tela perguntava o formato da próxima bobina. Na P3 só
+aparecia o 40x50, e o operador tinha de tocar nele à toa, inclusive quando a
+próxima era uma AD. O Gustavo respondeu: "deixa normal, que quando bipa sabe
+qual o formato pela bobina e já entrega os formatos disponíveis".
+
+Regra: o formato sai da bobina bipada. Quando a próxima só tem um formato
+possível, a tela não pergunta.
+- **P3 (um formato só):** o ✓ finalizou pede os fardos (ou milheiros) e
+  termina ali. O card fica em "BIPE A PRÓXIMA BOBINA · formato pela bobina". A
+  bobina bipada decide: a da extrusão sai 40x50 e a AD sai no formato da
+  largura (1,52 → 38x48, 1,16 → 29x39).
+- **P1 e P2:** nada muda. Elas têm vários formatos para a bobina da extrusão
+  e seguem perguntando no ✓ finalizou. A AD montada na P2 continua com o
+  formato dela, seja qual for o escolhido.
+- **Quem decide é o servidor.** `/bobinas/abertas` manda `proximo_pela_bobina`
+  (máquina com menos de dois formatos, `proximoPelaBobina` em `lib/bobinas.js`).
+  O `/bobinas/finalizar` dessa máquina, sem `formato_proximo`, deixa o pedido
+  de bipe sem formato. No bipe, `montarProximaBobina` usa o formato que a
+  bobina dá. O desfazer devolve o pedido de bipe, como antes.
+- **Tela antiga:** se o coletor ainda não recarregou e mandar 40x50, o servidor
+  aceita como antes.
+
+Provas: `testes/proxima-pela-bobina.js` (P3 extrusão → AD 1,16 → extrusão sem
+pergunta, desfazer, P1/P2 como antes) e `testes/navegador/p3_proxima_pela_bobina.py`
+(TC60 360x640 e 390x844).

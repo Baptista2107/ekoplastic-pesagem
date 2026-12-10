@@ -13,7 +13,7 @@ const {
   formatoDaBobina, herdaSoltos, imprimirEtiquetaRefugo, inventarioAberto, lerFardos,
   lerFormatoDaMaquina, lerMaquinasCorte, lerParte, lerSoltos, marcarProximaBobina, montagensDaBobina,
   montarProximaBobina, normalizarDestinoBobina, lerOperadorSacoleira, operadoresSacoleira, PACOTES_POR_FARDO, pacotesParciaisDe, PESO_FARDO_KG,
-  proximaBobinaNa, refugoAbertoDe,
+  proximaBobinaNa, proximoPelaBobina, refugoAbertoDe,
   registrarParcial, resumoInventario, setupDaBobina, situacaoBobina, soltosNaMaquina,
   SQL_PACOTES_PARTE, sugerirFormato, turnoCorteAberto, TURNOS_CORTE, larguraNaoServe,
   turnosBaixaBobina, txtPacotes,
@@ -302,7 +302,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const prox = clpBaixa ? montarProximaBobina(destino, { id: bid, baixa_em: agora },
       sugerirFormato(destino, e, clpBaixa.dados ? clpBaixa.dados[destino] : null)) : null;
     if (prox) logI('bobinas', `Sacoleira ${destino}: ${bid} entrou no pedido de bipe de ${prox.de || '?'}`
-      + ` · formato escolhido ${prox.formato || '?'}`);
+      + (prox.formato ? ` · formato escolhido ${prox.formato}` : ' · formato pela bobina'));
     if (pedeFardos) logI('bobinas', `Sacoleira ${destino}: ${aberta.id} saiu com ${txtQtd(aberta, parteAnterior.pacotes)} neste trecho`
       + ` (${parteAnterior.fechados} fechado(s), ${parteAnterior.soltos} solto(s)) · total da bobina ${txtQtd(aberta, totalAnterior)}`
       + (formatoAnterior ? ` · ${formatoAnterior}` : '') + ` · entrou ${bid} por ${operador}`);
@@ -356,6 +356,9 @@ async function rotasBobinas(req, res, parsed, pathname) {
         // corrigir partes de outras bobinas.
         permitidos: (a && ehBobinaAD(a)) ? (fmt.permitidos || []) : (PA_FORMATOS_POR_MAQUINA[p] || []),
         formatos_maquina: PA_FORMATOS_POR_MAQUINA[p] || [],
+        // máquina de um formato só (P3, 10/12/2026): o ✓ finalizou não pergunta
+        // o formato da próxima; quem decide é a bobina bipada.
+        proximo_pela_bobina: proximoPelaBobina(p),
         // onde a bobina AD pode montar (P2 e P3): a tela trava o botão das outras
         aceita_ad: PA_MILHEIRO.maquinas.includes(p),
         ...(a && ehBobinaAD(a) ? { bobina_ad: true } : {}),
@@ -859,18 +862,24 @@ async function rotasBobinas(req, res, parsed, pathname) {
       formatoProx = lerFormatoDaMaquina(sac, body.formato_proximo);
       if (!formatoProx) return jsonErr(res, 400, `Formato ${body.formato_proximo} não é da ${sac}`);
     }
+    // Máquina de um formato só (P3, 10/12/2026): sem formato_proximo o pedido
+    // de bipe fica sem formato e a bobina bipada decide (montarProximaBobina).
+    // P1/P2 sem formato_proximo seguem como antes (não pedem o bipe).
+    const pelaBobina = motivo === 'troca' && !formatoProx && proximoPelaBobina(sac);
     let total = parte.pacotes;
     const quando = new Date().toISOString();
     makeTransaction(() => {
       total = encerrarBobina(a.id, parte, motivo, quando, formatoFim,
                              body.formato_origem === 'sugerido' ? 'sugerido' : 'escolhido', sac, operador);
-      if (formatoProx) marcarProximaBobina(sac, formatoProx, a.id, quando);
+      if (formatoProx || pelaBobina) marcarProximaBobina(sac, formatoProx, a.id, quando);
     })();
     logI('bobinas', `Sacoleira ${sac}: ${a.id} ${motivo === 'refugo' ? 'saiu como REFUGO' : 'finalizada'} com ${txtQtd(a, parte.pacotes)} neste trecho`
       + ` (${parte.fechados} fechado(s), ${parte.soltos} solto(s)) · total ${txtQtd(a, total)}${operador ? ' por ' + operador : ''}`
-      + (formatoProx ? ` · próxima vai cortar ${formatoProx}` + (formatoFim && formatoFim !== formatoProx ? ` (troca de ${formatoFim})` : '') : ''));
+      + (formatoProx ? ` · próxima vai cortar ${formatoProx}` + (formatoFim && formatoFim !== formatoProx ? ` (troca de ${formatoFim})` : '') : '')
+      + (pelaBobina ? ' · formato da próxima pela bobina bipada' : ''));
     return jsonOk(res, { finalizada: true, refugo: motivo === 'refugo', sacoleira: sac, id: a.id,
-                         pacotes: parte.pacotes, pacotes_total: total, formato_proximo: formatoProx });
+                         pacotes: parte.pacotes, pacotes_total: total, formato_proximo: formatoProx,
+                         ...(pelaBobina ? { proximo_pela_bobina: true } : {}) });
   }
 
   // Troca de formato com a bobina montada (02/10/2026, Gustavo — ver

@@ -850,7 +850,9 @@ async function finalizar(sac){
   const saida=await perguntarFardos(bob, sac, 'finalizar');
   if(saida===null) return;
   const atual=saida.formato||(bob.formato||{}).sugerido;
-  const prox=await escolherFormato({ titulo:'Próxima bobina · '+sac, ok:'Confirmar e bipar a próxima',
+  // Máquina de um formato só (P3, 10/12/2026, Gustavo): não pergunta. O
+  // formato da próxima sai da bobina bipada (servidor: proximo_pela_bobina).
+  const prox=ent.proximo_pela_bobina?null:await escolherFormato({ titulo:'Próxima bobina · '+sac, ok:'Confirmar e bipar a próxima',
     sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+(ehAD(bob)?txtMil(saida.fardos):txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0)))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
     // A próxima escolhe entre os formatos da MÁQUINA (a bobina AD que sai só
     // tinha o dela, que não é formato da máquina).
@@ -858,7 +860,7 @@ async function finalizar(sac){
     sel:(ent.formatos_maquina||ent.permitidos||[]).includes(atual)?atual:null,
     dica:'Vai trocar o formato? Toque no novo. Os fardos já foram informados acima.',
     resumo:f=>(f===atual?'Mesmo formato: <b>'+esc((f||'?').replace('x',' × '))+'</b>':'Troca de formato: '+esc((atual||'?').replace('x',' × '))+' → <b>'+(f?esc(f.replace('x',' × ')):'?')+'</b>') });
-  if(prox===null) return;
+  if(prox===null && !ent.proximo_pela_bobina) return;
   const n=saida.fardos;
   try{
     const r=await fetch(URL_BASE+'/bobinas/finalizar',{
@@ -918,7 +920,9 @@ async function carregarSacoleiras(){
       return '<div class="sac bipe'+(a.cortando_sem_bobina?' perigo':'')+'"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
         '<div class="bp-ic">'+(a.cortando_sem_bobina?'⚠':'▮▮▮')+'</div>'+
         '<div class="bp-t">'+(a.cortando_sem_bobina?'CORTANDO SEM BOBINA BIPADA':'BIPE A PRÓXIMA BOBINA')+'</div>'+
-        '<div class="bp-f">vai cortar<b>'+esc((a.formato_proximo||'?').replace('x',' × '))+'</b></div>'+
+        (a.formato_proximo||!a.proximo_pela_bobina
+          ?'<div class="bp-f">vai cortar<b>'+esc((a.formato_proximo||'?').replace('x',' × '))+'</b></div>'
+          :'<div class="bp-f">formato<b>pela bobina</b></div>')+
         '<div class="bp-d">use o gatilho do coletor</div></div>';
     }
     if(!b) return '<div class="sac"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
