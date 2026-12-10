@@ -302,7 +302,7 @@ async function rotasBobinas(req, res, parsed, pathname) {
     const prox = clpBaixa ? montarProximaBobina(destino, { id: bid, baixa_em: agora },
       sugerirFormato(destino, e, clpBaixa.dados ? clpBaixa.dados[destino] : null)) : null;
     if (prox) logI('bobinas', `Sacoleira ${destino}: ${bid} entrou no pedido de bipe de ${prox.de || '?'}`
-      + (prox.formato ? ` · formato escolhido ${prox.formato}` : ' · formato pela bobina'));
+      + (prox.formato ? ` · formato escolhido ${prox.formato}` : ` · formato pela bobina (${prox.formato_bobina || '?'})`));
     if (pedeFardos) logI('bobinas', `Sacoleira ${destino}: ${aberta.id} saiu com ${txtQtd(aberta, parteAnterior.pacotes)} neste trecho`
       + ` (${parteAnterior.fechados} fechado(s), ${parteAnterior.soltos} solto(s)) · total da bobina ${txtQtd(aberta, totalAnterior)}`
       + (formatoAnterior ? ` · ${formatoAnterior}` : '') + ` · entrou ${bid} por ${operador}`);

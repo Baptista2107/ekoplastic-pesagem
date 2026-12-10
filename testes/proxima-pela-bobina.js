@@ -20,6 +20,11 @@
 //   7. tela antiga da P3 (manda 40x50) continua aceita; 30x45 na P3 é recusado
 //   8. P2: sem formato_proximo NÃO pede bipe (como antes); com 30x45 pede e a
 //      bobina nova entra 30x45 escolhida; P1 idem com o formato dela
+//   9. revisor de 8a64097: refugo na P3 sem formato_proximo não pede bipe;
+//      AD fora do catálogo (sem formato) entrando pelo pedido e desfeita
+//      devolve o pedido; com o CLP da P3 chegando, o "CORTANDO SEM BOBINA"
+//      vale no pedido sem formato e o bipe com a máquina em 480 mm entra
+//      40x50 pela bobina, sem "escolhido pelo operador"
 // ════════════════════════════════════════════════════════════════════
 const { spawn } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
@@ -124,6 +129,8 @@ const baixa = (id, destino) => req('POST', '/bobinas/baixa', { id, destino, oper
       criarE(db, 'E9972012', 9972012, '1,60');   // P2, próxima escolhida
       criarE(db, 'E9972021', 9972021, '1,60');   // P1
       criarE(db, 'E9972022', 9972022, '1,60');   // P1, próxima escolhida
+      criarAD(db, 'O9972099', 9972099, 'BOB.XX.9,99', 'Cinza');   // AD fora do catálogo
+      criarE(db, 'E9972031', 9972031, '1,60');   // P3, com o CLP chegando
       db.prepare(`INSERT INTO config(chave, valor) VALUES('vps_sacoleiras_url', ?)
                   ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor`).run(`http://localhost:${PORT_CLP}/api/sacoleiras/agora`);
     });
@@ -184,10 +191,12 @@ const baixa = (id, destino) => req('POST', '/bobinas/baixa', { id, destino, oper
     ok(r.status === 200, 'E9972002 (1,60) montada na P3 depois da AD', r.body);
     a = await abertas();
     f3 = fmt(a.P3);
-    ok(!a.P3.aguardando_bipe && !a.P3.bobina_ad && f3.sugerido === '40x50' && !f3.setup_detectado && !f3.aguardando_setup,
-       'extrusão depois da AD: 40x50 sem toque, sem alarme', { bipe: a.P3.aguardando_bipe, f: f3 });
+    ok(!a.P3.aguardando_bipe && !a.P3.bobina_ad && f3.sugerido === '40x50' && !f3.setup_detectado && !f3.aguardando_setup
+       && !f3.escolhido && !/escolhido/.test(f3.motivo || ''),
+       'extrusão depois da AD: 40x50 sem toque, sem alarme e sem "escolhido pelo operador"', { bipe: a.P3.aguardando_bipe, f: f3 });
     vig = cfg('formato_vigente_P3');
-    ok(vig && vig.etq === 'E9972002' && vig.formato === '40x50', 'vigente da extrusão em 40x50', vig);
+    ok(vig && vig.etq === 'E9972002' && vig.formato === '40x50' && !vig.escolhido && vig.proxima,
+       'vigente da extrusão em 40x50, sem "escolhido", guardando o pedido', vig);
 
     // ── 6. extrusão → extrusão ──────────────────────────────────────
     r = await finalizarP3(2, '40x50');
@@ -238,6 +247,45 @@ const baixa = (id, destino) => req('POST', '/bobinas/baixa', { id, destino, oper
     a = await abertas();
     ok(r.status === 200 && !a.P1.aguardando_bipe && cfg('proxima_bobina_P1') === null,
        'P1 sem formato_proximo: não pede bipe (como antes)', { r: r.body, P1: a.P1 });
+
+    // ── 9. revisor de 8a64097 ───────────────────────────────────────
+    // P3 está com a E9972004 montada (seção 7).
+    r = await req('POST', '/bobinas/finalizar', { sacoleira: 'P3', fardos: 1, soltos: 0, formato: '40x50',
+                                                 formato_proximo: null, refugo: true, operador: 'HOZANA' });
+    a = await abertas();
+    ok(r.status === 200 && r.body.refugo === true && !a.P3.aguardando_bipe && cfg('proxima_bobina_P3') === null,
+       'P3: refugo sem formato_proximo não pede bipe', { r: r.body, P3: a.P3 });
+    // pedido sem formato e uma AD que não está no catálogo (sem formato)
+    comBanco(db => db.prepare(`INSERT INTO config(chave, valor) VALUES('proxima_bobina_P3', ?)
+                               ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor`)
+      .run(JSON.stringify({ formato: null, de: 'E9972004', em: new Date().toISOString() })));
+    r = await baixa('O9972099', 'P3');
+    if (r.status === 200) {
+      r = await req('POST', '/bobinas/desfazer', { id: 'O9972099', senha: SENHA, operador: 'SUP' });
+      a = await abertas();
+      ok(r.status === 200 && a.P3.aguardando_bipe === true && a.P3.formato_proximo === null,
+         'AD sem formato entrou pelo pedido e foi desfeita: o pedido de bipe volta', { r: r.body, P3: a.P3 });
+    } else {
+      a = await abertas();
+      ok(a.P3.aguardando_bipe === true, `AD fora do catálogo recusada (${r.status}): o pedido de bipe fica`, { r: r.body, P3: a.P3 });
+    }
+    // CLP da P3 chegando, pedido sem formato
+    leituras.P3 = { tempo: horaLocal(180), respondeu: 1, operando: 1, comprimento_mm: 480, pistas: 5, sacos_pacote: 50, sacos_min: 600 };
+    a = await abertas();
+    ok(a.P3.aguardando_bipe === true && a.P3.formato_proximo === null && a.P3.cortando_sem_bobina === true,
+       'CLP da P3 operando 3 min depois do pedido sem formato: "CORTANDO SEM BOBINA BIPADA"', a.P3);
+    r = await baixa('E9972031', 'P3');
+    a = await abertas();
+    f3 = fmt(a.P3);
+    ok(r.status === 200 && f3.sugerido === '40x50' && !f3.escolhido && !f3.setup_detectado && !/escolhido/.test(f3.motivo || ''),
+       'bipe com a P3 em 480 mm: 40x50 pela bobina, sem "escolhido" nem setup', f3);
+    leituras.P3 = { ...leituras.P3, tempo: horaLocal(181), comprimento_mm: 505 };
+    a = await abertas();
+    leituras.P3 = { ...leituras.P3, tempo: horaLocal(182), comprimento_mm: 505 };
+    a = await abertas();
+    f3 = fmt(a.P3);
+    ok(f3.sugerido === '40x50' && f3.pelo_comprimento === true && !f3.setup_detectado && !f3.escolhido,
+       'a P3 chega em 505 mm: 40x50 pelo comprimento, sem alarme', f3);
   } catch (e) {
     falhou++; console.log('  ERRO:', e && e.stack || e);
   } finally {

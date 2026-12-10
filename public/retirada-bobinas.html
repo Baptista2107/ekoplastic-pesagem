@@ -841,7 +841,9 @@ async function trocarFormato(sac){
 }
 
 // ✓ Bobina finalizou: fardos (o ÚNICO lugar onde se informa a produção da
-// bobina) e o formato da PRÓXIMA — que substitui a confirmação. Depois o card
+// bobina) e o formato da PRÓXIMA — que substitui a confirmação. Na máquina de
+// um formato só (P3, 10/12/2026) não há a pergunta da próxima: a janela dos
+// fardos é a única confirmação. Depois o card
 // da sacoleira pede o bipe até a bobina nova entrar (20/10/2026, Gustavo).
 async function finalizar(sac){
   const ent=ABERTAS.find(a=>a.sacoleira===sac)||{};
@@ -920,9 +922,10 @@ async function carregarSacoleiras(){
       return '<div class="sac bipe'+(a.cortando_sem_bobina?' perigo':'')+'"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
         '<div class="bp-ic">'+(a.cortando_sem_bobina?'⚠':'▮▮▮')+'</div>'+
         '<div class="bp-t">'+(a.cortando_sem_bobina?'CORTANDO SEM BOBINA BIPADA':'BIPE A PRÓXIMA BOBINA')+'</div>'+
-        (a.formato_proximo||!a.proximo_pela_bobina
-          ?'<div class="bp-f">vai cortar<b>'+esc((a.formato_proximo||'?').replace('x',' × '))+'</b></div>'
-          :'<div class="bp-f">formato<b>pela bobina</b></div>')+
+        // sem formato na P3 (um formato só): quem decide é a bobina bipada
+        (!a.formato_proximo && a.proximo_pela_bobina
+          ?'<div class="bp-f">formato<b>pela bobina</b></div>'
+          :'<div class="bp-f">vai cortar<b>'+esc((a.formato_proximo||'?').replace('x',' × '))+'</b></div>')+
         '<div class="bp-d">use o gatilho do coletor</div></div>';
     }
     if(!b) return '<div class="sac"><div class="s-top"><span class="dot"></span><span class="s-pre">SACOLEIRA </span>'+a.sacoleira+'</div>'+
