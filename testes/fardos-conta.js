@@ -1,0 +1,102 @@
+// ════════════════════════════════════════════════════════════════════
+//  CONTA E TRAVA DOS FARDOS DO COLETOR — a regra, sem tela (11/12/2026)
+//  Rede da refatoração (docs/refatoracao/PLANO.md, alvo 1): o que a tela
+//  Retirada de Bobinas mostra e barra quando o operador lança fardos.
+//   A) texto da quantidade: fardos + pacotes soltos (extrusão) e milheiros (AD);
+//   B) a TRAVA DOS FARDOS de 12/10/2026 (Fred): mais kg que a bobina pesa, ou
+//      mais do que a sacoleira faz no tempo em que a bobina está montada.
+//  Sem servidor e sem navegador: o código da tela roda no Node, com o relógio
+//  parado (AGORA).
+//
+//  Como rodar:   node testes/fardos-conta.js
+// ════════════════════════════════════════════════════════════════════
+
+const path = require('node:path');
+const fs   = require('node:fs');
+const vm   = require('node:vm');
+
+const ROOT = path.join(__dirname, '..');
+const AGORA = Date.parse('2026-12-11T10:00:00.000Z');
+
+let passou = 0, falhou = 0;
+function ok(cond, nome, detalhe = '') {
+  if (cond) { passou++; console.log(`  \x1b[32m✓\x1b[0m ${nome}`); }
+  else      { falhou++; console.log(`  \x1b[31m✗ ${nome}\x1b[0m ${detalhe}`); }
+}
+function eq(a, b, nome) { ok(a === b, nome, `(esperado ${JSON.stringify(b)}, veio ${JSON.stringify(a)})`); }
+
+// O código da tela como ela o roda: o trecho da conta dos fardos do
+// <script> de public/retirada-bobinas.html, com o fmtKg dela.
+function carregarDaTela() {
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'retirada-bobinas.html'), 'utf8');
+  const fmtKg = html.match(/^function fmtKg\(n\)\{.*\}$/m);
+  const ini = html.indexOf('const KG_FARDO=');
+  const fim = html.indexOf('function perguntarFardos(');
+  if (!fmtKg || ini < 0 || fim < ini) throw new Error('trecho da conta dos fardos não achado na tela');
+  class DataParada extends Date { static now() { return AGORA; } }
+  const ctx = vm.createContext({ Date: DataParada });
+  vm.runInContext(fmtKg[0] + '\n' + html.slice(ini, fim) +
+    '\n;this.R={ KG_FARDO, PC_FARDO, KG_PC, txtPc, txtMil, ehAD, qtdBob, travaFardos };', ctx);
+  return ctx.R;
+}
+
+const T = carregarDaTela();
+const montadaHa = (min, extra = {}) => Object.assign({ peso: 2000, baixa_em: new Date(AGORA - min * 60000).toISOString() }, extra);
+
+console.log('\n=== CONTA E TRAVA DOS FARDOS (coletor) ===');
+
+console.log('\n— A. constantes e texto da quantidade —');
+eq(T.KG_FARDO, 25, 'fardo = 25 kg');
+eq(T.PC_FARDO, 5, 'fardo = 5 pacotes');
+eq(T.KG_PC, 5, 'pacote = 5 kg');
+eq(T.txtPc(0), '0 fardos', '0 pacotes');
+eq(T.txtPc(1), '0 fardos +1 pc', '1 pacote solto');
+eq(T.txtPc(5), '1 fardo', '5 pacotes = 1 fardo (singular)');
+eq(T.txtPc(17), '3 fardos +2 pc', '17 pacotes');
+eq(T.txtPc(85), '17 fardos', '85 pacotes');
+eq(T.txtMil(1), '1 milheiro', '1 milheiro (singular)');
+eq(T.txtMil(0), '0 milheiros', '0 milheiros');
+eq(T.txtMil('3'), '3 milheiros', 'milheiros vindos como texto');
+eq(T.txtMil(undefined), '0 milheiros', 'sem número = 0 milheiros');
+ok(T.ehAD({ id: 'O0000102' }) && T.ehAD({ bobina_ad: true }) && T.ehAD({ tipo_bobina: 'ALTA DENSIDADE' }),
+   'bobina AD: etiqueta O, bobina_ad ou tipo ALTA DENSIDADE');
+ok(!T.ehAD({ id: 'E0002284' }) && !T.ehAD(null) && !T.ehAD({ id: 'XO1' }), 'bobina da extrusão (E) e nada não são AD');
+eq(T.qtdBob({ id: 'O0000102' }, 4), '4 milheiros', 'AD conta milheiros');
+eq(T.qtdBob({ id: 'E0002284' }, 7), '1 fardo +2 pc', 'extrusão conta fardos e pacotes');
+
+console.log('\n— B. trava dos fardos —');
+eq(T.travaFardos(montadaHa(60), null), null, 'sem número: nada a barrar');
+eq(T.travaFardos(montadaHa(60), 0), null, '0 kg: passa');
+eq(T.travaFardos(montadaHa(60), -5), null, 'conta negativa não é barrada aqui (a tela avisa dos soltos)');
+eq(T.travaFardos({ peso: 400 }, 400), null, 'kg igual ao peso da bobina: passa');
+eq(T.travaFardos({ peso: 400 }, 425),
+   '425 kg de fardos para uma bobina de 400 kg — mais do que ela pesa. ' +
+   'Lance só os fardos DESTA bobina, neste trecho (não o total do turno nem o do palete).',
+   'mais kg que a bobina pesa: barra, com o texto da tela');
+ok(T.travaFardos({ peso: 400.25 }, 1234.5).startsWith('1.234,5 kg de fardos para uma bobina de 400,3 kg —'),
+   'kg no formato da tela (1.234,5 kg; 1 casa)');
+eq(T.travaFardos({ peso: 0 }, 5000), null, 'bobina sem peso e sem hora de montagem: não barra');
+// 60 min montada → até 60 × 15 + 25 = 925 kg
+eq(T.travaFardos(montadaHa(60), 925), null, 'no limite do tempo (60 min → 925 kg): passa');
+eq(T.travaFardos(montadaHa(60), 950),
+   '950 kg de fardos em 60 min de bobina montada — a sacoleira não faz isso ' +
+   '(no máximo ~925 kg). Os fardos da bobina ANTERIOR vão na troca dela, não nesta.',
+   'acima do que a sacoleira faz no tempo: barra, com o texto da tela');
+eq(T.travaFardos(montadaHa(2), 50), null, 'recém-montada: 1 fardo de folga (2 min → 55 kg)');
+eq(T.travaFardos(montadaHa(2), 60) !== null, true, 'recém-montada: 60 kg em 2 min barra');
+eq(T.travaFardos(montadaHa(60, { peso: 900 }), 950).startsWith('950 kg de fardos para uma bobina de 900 kg'), true,
+   'passou do peso E do tempo: o peso vem primeiro');
+eq(T.travaFardos(montadaHa(60), 950, 100), null, 'correção: o tempo olha só a parte corrigida (kgTempo)');
+eq(T.travaFardos(montadaHa(60, { peso: 900 }), 950, 100) !== null, true, 'correção: o peso continua olhando o total');
+// parte_ate (correção de uma parte antiga): o tempo vai até o fim da parte, não até agora
+const parteAntiga = { peso: 2000, baixa_em: new Date(AGORA - 300 * 60000).toISOString(),
+                      parte_ate: new Date(AGORA - 290 * 60000).toISOString() };
+eq(T.travaFardos(parteAntiga, 175), null, 'parte de 10 min (parte_ate): 175 kg passa');
+eq(T.travaFardos(parteAntiga, 200), '200 kg de fardos em 10 min de bobina montada — a sacoleira não faz isso ' +
+   '(no máximo ~175 kg). Os fardos da bobina ANTERIOR vão na troca dela, não nesta.', 'parte de 10 min: 200 kg barra');
+eq(T.travaFardos({ peso: 2000, baixa_em: 'lixo' }, 1900), null, 'hora de montagem ilegível: só o peso vale');
+eq(T.travaFardos({ peso: 2000, baixa_em: new Date(AGORA + 60000).toISOString() }, 25), null,
+   'montada "no futuro" (relógio do aparelho atrás): 0 min, 1 fardo passa');
+
+console.log(`\n  ${passou} passaram, ${falhou} falharam\n`);
+process.exit(falhou ? 1 : 0);
