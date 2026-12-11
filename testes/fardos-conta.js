@@ -5,6 +5,8 @@
 //   A) texto da quantidade: fardos + pacotes soltos (extrusão) e milheiros (AD);
 //   B) a TRAVA DOS FARDOS de 12/10/2026 (Fred): mais kg que a bobina pesa, ou
 //      mais do que a sacoleira faz no tempo em que a bobina está montada.
+//   C) o módulo public/fardos.js (a mesma regra na tela e no servidor):
+//      validação dos fardos e a conta da parte em pacotes.
 //  Sem servidor e sem navegador: o código da tela roda no Node, com o relógio
 //  parado (AGORA).
 //
@@ -25,8 +27,9 @@ function ok(cond, nome, detalhe = '') {
 }
 function eq(a, b, nome) { ok(a === b, nome, `(esperado ${JSON.stringify(b)}, veio ${JSON.stringify(a)})`); }
 
-// O código da tela como ela o roda: o trecho da conta dos fardos do
-// <script> de public/retirada-bobinas.html, com o fmtKg dela.
+// O código da tela como ela o roda: public/fardos.js (o <script src> dela) e
+// o trecho da conta dos fardos do <script> de public/retirada-bobinas.html,
+// com o fmtKg dela.
 function carregarDaTela() {
   const html = fs.readFileSync(path.join(ROOT, 'public', 'retirada-bobinas.html'), 'utf8');
   const fmtKg = html.match(/^function fmtKg\(n\)\{.*\}$/m);
@@ -35,6 +38,7 @@ function carregarDaTela() {
   if (!fmtKg || ini < 0 || fim < ini) throw new Error('trecho da conta dos fardos não achado na tela');
   class DataParada extends Date { static now() { return AGORA; } }
   const ctx = vm.createContext({ Date: DataParada });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', 'fardos.js'), 'utf8'), ctx);
   vm.runInContext(fmtKg[0] + '\n' + html.slice(ini, fim) +
     '\n;this.R={ KG_FARDO, PC_FARDO, KG_PC, txtPc, txtMil, ehAD, qtdBob, travaFardos };', ctx);
   return ctx.R;
@@ -97,6 +101,28 @@ eq(T.travaFardos(parteAntiga, 200), '200 kg de fardos em 10 min de bobina montad
 eq(T.travaFardos({ peso: 2000, baixa_em: 'lixo' }, 1900), null, 'hora de montagem ilegível: só o peso vale');
 eq(T.travaFardos({ peso: 2000, baixa_em: new Date(AGORA + 60000).toISOString() }, 25), null,
    'montada "no futuro" (relógio do aparelho atrás): 0 min, 1 fardo passa');
+
+console.log('\n— C. o módulo da regra (tela e servidor) —');
+const M = require('../public/fardos.js');
+const html = fs.readFileSync(path.join(ROOT, 'public', 'retirada-bobinas.html'), 'utf8');
+ok(html.indexOf('<script src="/fardos.js"></script>') >= 0 &&
+   html.indexOf('<script src="/fardos.js"></script>') < html.indexOf('<script>\nconst URL_BASE'),
+   'a tela carrega /fardos.js antes do script dela');
+ok(!/function txtPc\(|function txtMil\(|TRAVA_KG_MIN=/.test(html), 'a tela não tem cópia própria da conta');
+eq(M.PACOTES_POR_FARDO, 5, 'require: 5 pacotes por fardo');
+eq(M.txtPc(17), '3 fardos +2 pc', 'require: o mesmo texto da tela');
+eq(M.travaFardos({ peso: 400 }, 425, null, n => n + ' kg'), '425 kg de fardos para uma bobina de 400 kg — mais do que ela pesa. ' +
+   'Lance só os fardos DESTA bobina, neste trecho (não o total do turno nem o do palete).', 'require: trava com o fmtKg de quem chama');
+ok(M.travaFardos(montadaHa(60), 950, null, n => n + ' kg', AGORA).startsWith('950 kg de fardos em 60 min de bobina montada'),
+   'require: trava com o relógio passado (agora)');
+for (const [v, esp] of [['0', 0], ['13', 13], [13, 13], ['999', 999], ['1000', null], ['', null], [null, null],
+                        [undefined, null], ['-1', null], ['2.5', null], ['abc', null]])
+  eq(M.lerFardos(v), esp, `lerFardos(${JSON.stringify(v)})`);
+// o exemplo de lib/bobinas.js: A acaba com 3 fechados e 2 soltos → 17;
+// B completa o fardo e fecha mais 4 (5 fechados), 1 solto no fim → 24
+eq(M.pacotesDaParte(3, 2, 0), 17, 'parte: 3 fechados + 2 soltos = 17 pacotes');
+eq(M.pacotesDaParte(5, 1, 2), 24, 'parte: 5 fechados + 1 solto − 2 do início = 24 pacotes');
+eq(M.pacotesDaParte(0, 1, 3), -2, 'parte: não fecha com os soltos do início (negativo)');
 
 console.log(`\n  ${passou} passaram, ${falhou} falharam\n`);
 process.exit(falhou ? 1 : 0);
