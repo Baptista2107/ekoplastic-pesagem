@@ -68,7 +68,7 @@ só leitura).
 | S4 | outras-pesagens.html leitor | sem `EkoAcesso.bloqueando()`: bipe com o teclado de senha aberto marca a etiqueta | aberto |
 | S5 | /bobinas/baixa com Bling ligado | 2 aparelhos, mesma bobina → 2 pedidos no Bling (Bling desligado hoje) | aberto |
 | S6 | sigla da cor na SKU | retirada de aditivo usa 3 letras (CRI/PRE), o resto usa o catálogo (CRIS/PTO) | aberto |
-| S7 | fetch sem tempo-limite no coletor, PA e Recebimento (`confirmarNota`, `garantirSessao`) e alerta-pedidos.js (trava `girando` presa) | Wi-Fi pendurado: botão desabilitado sem aviso | aberto |
+| S7 | fetch sem tempo-limite no coletor, PA e Recebimento (`confirmarNota`, `garantirSessao`) e alerta-pedidos.js (trava `girando` presa) | Wi-Fi pendurado: botão desabilitado sem aviso | **descartado** — Gustavo 11/12/2026, oferecido como "pode ativar": "não sinto necessidade nem de ter". Não reabrir sem caso real de tela presa |
 | S8 | lib/impressao.js spawn do PowerShell sem teto | spooler preso: IMPRIMIR não responde nunca | aberto |
 | AD-1 | AD que sobra não volta à máquina (rotas/bobinas.js:81-83; tela só "acabou") | sobra gravada como "acabou"; sobra repesada vira compra nova (provável O0000106 = sobra da O0000102) | decisão do Gustavo |
 | AD-2 | /bobinas/finalizar e /turno-corte/encerrar sem o id da bobina | aparelho B confirma milheiros da AD depois que A trocou por E → E encerrada com milheiros como fardos | aberto |
