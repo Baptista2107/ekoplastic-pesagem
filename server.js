@@ -99,6 +99,16 @@ const requestHandlerBase = async (req, res) => {
       // depois que o sistema é atualizado (causa de telas "iguais às de antes").
       const semCache = (ext === '.html' || ext === '.js' || ext === '.css');
       if (err) {
+        // Script que não existe é 404 (11/12/2026): com o fallback abaixo, um
+        // <script src="/fardos.js"> que faltasse recebia o index.html com 200 —
+        // o navegador lia HTML como JS (erro de sintaxe confuso) e ninguém via
+        // o 404. Prova: testes/arquivos-estaticos.js.
+        if (ext === '.js') {
+          logW('http', `Script não encontrado: ${pathname}`);
+          res.writeHead(404, { 'Content-Type': 'text/plain;charset=utf-8', 'Cache-Control': 'no-store, must-revalidate' });
+          res.end('404 Not Found');
+          return;
+        }
         // Fallback: tenta servir index.html (SPA-style)
         fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (e2, d2) => {
           if (e2) { res.writeHead(404); res.end('404 Not Found'); return; }

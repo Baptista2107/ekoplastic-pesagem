@@ -79,3 +79,21 @@ Não. Alvo 1 andou o passo 1 (módulo único da regra, tela + servidor) e o pass
 (modo morto). Falta o passo 3 (estado × desenho do `perguntarFardos`), que é o que
 deixa a janela com funções de uma frase. Commits desta rodada ainda sem revisor (o
 integrador dispara).
+
+## Correções 11/12
+
+Ramo `fix/pesagem`, worktree `~/dev/wt/fix-pesagem`, base `origin/main` cefb4ee.
+Sem push, sem Mini PC.
+
+| # | Commit | Bug | Prova | Efeito real |
+|---|---|---|---|---|
+| 1 | 6b5ef60 | `public/produto-acabado.html`: `txtMil` próprio sem `Number(n)\|\|0` — milheiro sem número aparecia "undefined milheiros" / "null milheiros" (lista, resumo, envio). A tela agora carrega `/fardos.js` antes do script dela e usa `EkoFardos.txtMil` | `testes/fardos-conta.js` seção D: 3 vermelhos sem a correção (ordem do script, undefined, null), verde com ela; `testes/navegador/pa_milheiro.py` verde; `pa-milheiro.js` verde | nenhum hoje: o servidor só grava milheiro com 1 a 999 e a cópia do banco na VPS não tem milheiro com quantidade vazia; número válido mostra o mesmo texto |
+| 2 | (este) | `server.js`: `.js` inexistente em `public/` recebia o `index.html` com 200 (fallback SPA) — o navegador lia HTML como script. Agora `.js` inexistente → 404 (sem cache) + aviso no log; o fallback dos outros caminhos continua | `testes/arquivos-estaticos.js` (novo): `/fardos.js` 200 + MIME JS + no-store; `/naoexiste.js`, `/vendor/naoexiste.js`, `?v=` → 404 (6 vermelhos sem a correção); caminho sem `.js` continua a tela inicial; todo `<script src="/…js">` das telas de `public/` responde 200 com MIME JS (13 scripts) | nenhuma tela muda: os 13 scripts locais existem; `/alerta-pedidos.js` do app Android existe. Só um script que falte passa a dar 404 em vez de HTML |
+
+Conferido para o item 2: nenhuma rota legítima depende do fallback para `.js`
+(13 `src` locais em `public/*.html`, o `/alerta-pedidos.js` injetado pelo app do
+coletor; `pdf.min.mjs` é `.mjs` e só o servidor lê, por arquivo). Limite: o 404 não
+deixa a tela de pé se o `/fardos.js` faltar (o script dela usa `EkoFardos` e para do
+mesmo jeito) — ele torna a falha visível (404 no navegador e linha no log) em vez de
+um erro de sintaxe. `.css` inexistente continua no fallback (não pedido).
+Os dois commits ainda sem revisor (o integrador dispara).
