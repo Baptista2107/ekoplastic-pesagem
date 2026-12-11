@@ -132,15 +132,31 @@ console.log('\n— D. tela do Produto Acabado usa o mesmo texto de milheiros —
 const htmlPA = fs.readFileSync(path.join(ROOT, 'public', 'produto-acabado.html'), 'utf8');
 const linhaMilPA = htmlPA.match(/^const txtMil\s*=.*$/m);
 ok(!!linhaMilPA, 'a tela do PA define o txtMil numa linha (const txtMil = ...)');
-ok(htmlPA.indexOf('<script src="/fardos.js"></script>') >= 0 &&
-   htmlPA.indexOf('<script src="/fardos.js"></script>') < htmlPA.indexOf('<script>\nconst URL_BASE'),
+// \r?\n: o arquivo pode chegar com CRLF (checkout no Windows do Mini PC)
+const iniScriptPA = htmlPA.search(/<script>\r?\nconst URL_BASE/);
+ok(htmlPA.indexOf('<script src="/fardos.js"></script>') >= 0 && iniScriptPA > 0 &&
+   htmlPA.indexOf('<script src="/fardos.js"></script>') < iniScriptPA,
    'a tela do PA carrega /fardos.js antes do script dela');
 if (linhaMilPA) {
+  // Sem o /fardos.js (arquivo faltando, 404): a tela não pode parar inteira
+  // (revisor 11/12) — o txtMil cai num texto igual ao do módulo.
+  const ctxSem = vm.createContext({});
+  ctxSem.window = ctxSem;
+  let PAsem = null;
+  try { PAsem = vm.runInContext(linhaMilPA[0] + '\n;txtMil', ctxSem); }
+  catch (e) { ok(false, 'PA sem /fardos.js: o script da tela continua de pé', e.message); }
+  if (PAsem) {
+    ok(true, 'PA sem /fardos.js: o script da tela continua de pé');
+    for (const v of [undefined, null, 0, 1, '1', 12, '3', 'abc'])
+      eq(PAsem(v), M.txtMil(v), `PA sem /fardos.js: txtMil(${JSON.stringify(v)}) igual ao do módulo`);
+  }
   const ctxPA = vm.createContext({});
+  ctxPA.window = ctxPA;   // como no navegador: o script de /fardos.js põe window.EkoFardos
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', 'fardos.js'), 'utf8'), ctxPA);
   let PA = null;
   try { PA = vm.runInContext(linhaMilPA[0] + '\n;txtMil', ctxPA); } catch (e) { ok(false, 'txtMil do PA roda', e.message); }
   if (PA) {
+    ok(PA === ctxPA.EkoFardos.txtMil, 'PA: com /fardos.js carregado, usa o txtMil do módulo (não a cópia de reserva)');
     eq(PA(undefined), '0 milheiros', 'PA: milheiro sem número = 0 milheiros (não "undefined milheiros")');
     eq(PA(null), '0 milheiros', 'PA: qtd nula do banco = 0 milheiros (não "null milheiros")');
     eq(PA(1), '1 milheiro', 'PA: 1 milheiro (singular)');

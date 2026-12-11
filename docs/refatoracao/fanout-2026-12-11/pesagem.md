@@ -97,3 +97,20 @@ deixa a tela de pé se o `/fardos.js` faltar (o script dela usa `EkoFardos` e pa
 mesmo jeito) — ele torna a falha visível (404 no navegador e linha no log) em vez de
 um erro de sintaxe. `.css` inexistente continua no fallback (não pedido).
 Os dois commits ainda sem revisor (o integrador dispara).
+
+### Revisão dos 2 commits (6b5ef60, 4e5ffb8) → 1 commit `fix(pesagem)`
+
+1. Log do 404 de `.js` com teto: caminho cortado em 200 caracteres (+ `…`) e no
+   máximo 10 linhas por minuto (`avisoComTeto` em `lib/http.js`); o resto só conta e
+   sai numa linha "+K avisos iguais suprimidos" junto do próximo aviso. Antes: 40
+   pedidos em loop = 40 linhas de ~3 KB; agora ≤ 10/min de ~265 caracteres.
+2. `ext.toLowerCase()`: `/x.JS` também é 404 (e o MIME/no-store de arquivo com
+   extensão maiúscula passa a sair certo).
+3. Tela do PA sem `/fardos.js`: `txtMil` cai numa cópia de reserva com o mesmo texto
+   do módulo — a tela abre, sem erro de JS (provado no navegador com o
+   `/fardos.js` bloqueado em `testes/navegador/pa_milheiro.py`, caso 6).
+4. `testes/arquivos-estaticos.js`: portas livres sorteadas e o `subir()` só pergunta ao
+   `/healthcheck` depois que o filho imprimiu que escutou na porta; filho morto
+   (EADDRINUSE) = falha. Antes: com um servidor alheio na porta 13998, o teste
+   antigo deu 27/27 verde contra o código SEM a correção.
+Teste D do `fardos-conta.js` aceita CRLF (`\r?\n`), conferido com a tela em CRLF.

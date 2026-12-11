@@ -16,6 +16,8 @@ de verdade com banco temporário e dirige a tela a 360 x 690 (TC60):
   4b. kg digitado no milheiro, troca para 30 × 40 na mesma P2 e volta: o kg
      some (não vai parar no próximo milheiro);
   5. nada passa da largura; sem erro de JS.
+  6. (revisor 11/12) sem o /fardos.js (404): a tela abre igual, sem erro de
+     JS, e o texto dos milheiros continua certo (a tela não para inteira).
 Sai 1 se falhar.
 
     cd ~/bling-claude && LD_LIBRARY_PATH=~/bling-claude/.chrome-libs venv/bin/python -I <repo>/testes/navegador/pa_milheiro.py <repo> [porta]
@@ -127,6 +129,22 @@ try:
         ok(pg.evaluate("document.documentElement.scrollWidth") <= 360, "nada passa da largura (360)")
         ok(not erros, f"sem erro de JS: {erros}")
         pg.screenshot(path=str(tmp.parent / "pa_milheiro_360.png"))
+
+        # 6. /fardos.js faltando (404): a tela não pode parar inteira
+        pg2 = ctx.new_page()
+        pg2.set_default_timeout(6000)
+        erros2 = []
+        pg2.on("pageerror", lambda e: erros2.append(str(e)))
+        pg2.route("**/fardos.js*", lambda rota: rota.fulfill(status=404, body="404 Not Found"))
+        pg2.goto(BASE + "/produto-acabado.html")
+        senha(pg2)
+        pg2.wait_for_function("typeof finalizar === 'function'", timeout=15000)
+        ok(pg2.evaluate("typeof EkoFardos") == "undefined", "sem /fardos.js: o módulo não carregou (404 de propósito)")
+        txt = pg2.evaluate("(() => { try { return [txtMil(12), txtMil(1), txtMil(undefined)].join('|'); } "
+                           "catch (e) { return 'ERRO: ' + e.message; } })()")
+        ok(txt == "12 milheiros|1 milheiro|0 milheiros", "sem /fardos.js: o texto dos milheiros continua certo", txt)
+        ok(not erros2, f"sem /fardos.js: sem erro de JS: {erros2}")
+        pg2.close()
         br.close()
 finally:
     srv.kill(); srv.wait(timeout=10); shutil.rmtree(tmp, ignore_errors=True)

@@ -48,7 +48,9 @@ const { renovarToken, tk, trocarCodigo } = require('./lib/bling');
 const { detectarImpressora, garantirScriptImpressao } = require('./lib/impressao');
 const { corrigirSoltosHistorico, empurrarVivoVps, VIVO_CADA_MS } = require('./lib/bobinas');
 const { empurrarMapaVps, MAPA_CADA_MS } = require('./lib/mapa-vps');
-const { jsonErr, MIME, NAO_TRATADA } = require('./lib/http');
+const { avisoComTeto, jsonErr, MIME, NAO_TRATADA } = require('./lib/http');
+// 404 de script: no máximo 10 linhas por minuto no log (revisor 11/12/2026)
+const avisoScript404 = avisoComTeto(10);
 const { checarSessoesParaAutoFim } = require('./lib/turnos');
 const impressaoMod = require('./lib/impressao');   // variaveis que mudam de valor: ler sempre por aqui
 const atualizacaoMod = require('./lib/atualizacao');   // variaveis que mudam de valor: ler sempre por aqui
@@ -94,7 +96,7 @@ const requestHandlerBase = async (req, res) => {
     // Proteção contra path traversal
     if (!finalPath.startsWith(PUBLIC_DIR)) return jsonErr(res, 403, 'Acesso negado');
     fs.readFile(finalPath, (err, data) => {
-      const ext = path.extname(finalPath);
+      const ext = path.extname(finalPath).toLowerCase();   // /x.JS também é script
       // HTML/JS/CSS NUNCA em cache: evita o navegador servir uma tela antiga
       // depois que o sistema é atualizado (causa de telas "iguais às de antes").
       const semCache = (ext === '.html' || ext === '.js' || ext === '.css');
@@ -104,7 +106,9 @@ const requestHandlerBase = async (req, res) => {
         // o navegador lia HTML como JS (erro de sintaxe confuso) e ninguém via
         // o 404. Prova: testes/arquivos-estaticos.js.
         if (ext === '.js') {
-          logW('http', `Script não encontrado: ${pathname}`);
+          // caminho cortado: quem manda 16 KB de URL não grava 16 KB por linha
+          const caminho = pathname.length > 200 ? pathname.slice(0, 200) + '…' : pathname;
+          for (const l of avisoScript404(`Script não encontrado: ${caminho}`)) logW('http', l);
           res.writeHead(404, { 'Content-Type': 'text/plain;charset=utf-8', 'Cache-Control': 'no-store, must-revalidate' });
           res.end('404 Not Found');
           return;

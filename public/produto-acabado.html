@@ -543,7 +543,8 @@ const fmtKg = kg => Number(kg || 0).toLocaleString('pt-BR') + ' kg';
 const corNome = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).nome || k;
 const corDot  = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).dot  || '#888';
 // O mesmo texto da tela do coletor (public/fardos.js): sem número = 0 milheiros.
-const txtMil  = EkoFardos.txtMil;
+// Sem o /fardos.js (arquivo faltando), a tela não para: cai na mesma conta aqui.
+const txtMil  = (window.EkoFardos && EkoFardos.txtMil) || (n => { n = Number(n) || 0; return n + ' milheiro' + (n === 1 ? '' : 's'); });
 const kgMilDigitado = () => {
   const v = (document.getElementById('mil-kg').value || '').trim().replace(',', '.');
   if (!v) return null;
