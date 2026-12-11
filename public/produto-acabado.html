@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="/acesso-colaborador.js"></script>
+<script src="/fardos.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Produto Acabado — Ekoplastic</title>
 <style>
@@ -541,7 +542,8 @@ const state = { sessaoId: null, turno: null, turnoPre: null, dataLanc: null, maq
 const fmtKg = kg => Number(kg || 0).toLocaleString('pt-BR') + ' kg';
 const corNome = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).nome || k;
 const corDot  = k => ([...CORES, ...CORES_MIL].find(c => c.key === k) || {}).dot  || '#888';
-const txtMil  = n => `${n} milheiro${Number(n) === 1 ? '' : 's'}`;
+// O mesmo texto da tela do coletor (public/fardos.js): sem número = 0 milheiros.
+const txtMil  = EkoFardos.txtMil;
 const kgMilDigitado = () => {
   const v = (document.getElementById('mil-kg').value || '').trim().replace(',', '.');
   if (!v) return null;

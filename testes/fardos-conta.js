@@ -124,5 +124,31 @@ eq(M.pacotesDaParte(3, 2, 0), 17, 'parte: 3 fechados + 2 soltos = 17 pacotes');
 eq(M.pacotesDaParte(5, 1, 2), 24, 'parte: 5 fechados + 1 solto − 2 do início = 24 pacotes');
 eq(M.pacotesDaParte(0, 1, 3), -2, 'parte: não fecha com os soltos do início (negativo)');
 
+// D. Tela do Produto Acabado (correção 11/12/2026): ela tinha um txtMil
+// próprio, sem Number(n)||0 — milheiro sem número aparecia "undefined
+// milheiros" (ou "null milheiros") na lista e no resumo de envio. Agora usa o
+// do módulo, carregado antes do script dela, como a tela do coletor.
+console.log('\n— D. tela do Produto Acabado usa o mesmo texto de milheiros —');
+const htmlPA = fs.readFileSync(path.join(ROOT, 'public', 'produto-acabado.html'), 'utf8');
+const linhaMilPA = htmlPA.match(/^const txtMil\s*=.*$/m);
+ok(!!linhaMilPA, 'a tela do PA define o txtMil numa linha (const txtMil = ...)');
+ok(htmlPA.indexOf('<script src="/fardos.js"></script>') >= 0 &&
+   htmlPA.indexOf('<script src="/fardos.js"></script>') < htmlPA.indexOf('<script>\nconst URL_BASE'),
+   'a tela do PA carrega /fardos.js antes do script dela');
+if (linhaMilPA) {
+  const ctxPA = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'public', 'fardos.js'), 'utf8'), ctxPA);
+  let PA = null;
+  try { PA = vm.runInContext(linhaMilPA[0] + '\n;txtMil', ctxPA); } catch (e) { ok(false, 'txtMil do PA roda', e.message); }
+  if (PA) {
+    eq(PA(undefined), '0 milheiros', 'PA: milheiro sem número = 0 milheiros (não "undefined milheiros")');
+    eq(PA(null), '0 milheiros', 'PA: qtd nula do banco = 0 milheiros (não "null milheiros")');
+    eq(PA(1), '1 milheiro', 'PA: 1 milheiro (singular)');
+    eq(PA('1'), '1 milheiro', 'PA: "1" vindo como texto continua singular');
+    eq(PA(12), '12 milheiros', 'PA: 12 milheiros');
+    eq(PA('3'), '3 milheiros', 'PA: milheiros vindos como texto');
+  }
+}
+
 console.log(`\n  ${passou} passaram, ${falhou} falharam\n`);
 process.exit(falhou ? 1 : 0);
