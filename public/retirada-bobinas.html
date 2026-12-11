@@ -568,7 +568,7 @@ async function confirmarBaixa(sac){
 // Conta, texto e trava dos fardos: public/fardos.js (EkoFardos), a mesma regra
 // do servidor. Fardo = 5 pacotes de 5 kg; txtPc(17) → "3 fardos +2 pc".
 const KG_FARDO=EkoFardos.KG_FARDO, PC_FARDO=EkoFardos.PACOTES_POR_FARDO, KG_PC=EkoFardos.KG_PACOTE;
-const txtPc=EkoFardos.txtPc, txtMil=EkoFardos.txtMil;
+const txtPc=EkoFardos.txtPc, txtMil=EkoFardos.txtMil, pacotesDaParte=EkoFardos.pacotesDaParte;
 // Bobina alta densidade (04/12/2026, Gustavo): na P2 e na P3 (10/12/2026) e conta MILHEIROS
 // (pacote de 1.000 sacolas), não fardos de 25 kg nem pacotes soltos.
 function ehAD(b){ return !!b && (b.bobina_ad===true || b.tipo_bobina==='ALTA DENSIDADE' || /^O\d/.test(b.id||'')); }
@@ -617,8 +617,8 @@ function perguntarFardos(bob, sac, modo){
     const ad = ehAD(bob);
     const ini = ad ? 0 : (Number(bob.soltos_inicio)||0);
     let soltos = editarM ? (Number(ed.soltos)||0) : 0;
-    const tit = editarM ? ('✎ Corrigir lançamento · Sacoleira '+sac) : refugoM ? ((ad?'♻ SOBROU BOBINA · Sacoleira ':'♻ REFUGO · Sacoleira ')+sac) : setup ? ('Troca de formato na mesma bobina · '+sac) : turno ? ('Fim do turno · Sacoleira '+sac) : modo==='troca' ? ('Troca na Sacoleira '+sac) : ('Bobina finalizou · Sacoleira '+sac);
-    const acao = editarM ? 'Salvar correção' : refugoM ? (ad ? '♻ Voltar a sobra ao estoque' : '♻ Mandar para REFUGO') : setup ? 'Avançar: escolher o formato novo' : turno ? (ad ? 'Registrar milheiros do turno' : 'Registrar fardos do turno') : modo==='troca' ? 'Confirmar troca' : 'Finalizar bobina';
+    const tit = editarM ? ('✎ Corrigir lançamento · Sacoleira '+sac) : refugoM ? ((ad?'♻ SOBROU BOBINA · Sacoleira ':'♻ REFUGO · Sacoleira ')+sac) : setup ? ('Troca de formato na mesma bobina · '+sac) : turno ? ('Fim do turno · Sacoleira '+sac) : ('Bobina finalizou · Sacoleira '+sac);
+    const acao = editarM ? 'Salvar correção' : refugoM ? (ad ? '♻ Voltar a sobra ao estoque' : '♻ Mandar para REFUGO') : setup ? 'Avançar: escolher o formato novo' : turno ? (ad ? 'Registrar milheiros do turno' : 'Registrar fardos do turno') : 'Finalizar bobina';
     const chips=permitidos.map(f=>'<button class="chip'+(cands.includes(f)&&cands.length<permitidos.length?' cand':'')+
       (f===escolhido?' sel':'')+'" data-f="'+esc(f)+'">'+esc(f.replace('x',' × '))+'</button>').join('');
     fundo.innerHTML='<div class="modal">'+
@@ -666,7 +666,7 @@ function perguntarFardos(bob, sac, modo){
         return;
       }
       // Produção desta parte em pacotes: fechados × 5 + soltos agora − soltos no início.
-      const pc=temN?(n*PC_FARDO+soltos-ini):null;
+      const pc=temN?pacotesDaParte(n,soltos,ini):null;
       const kg=temN?pc*KG_PC:null;
       const kgTotal=temN?(antes+pc)*KG_PC:null;
       fundo.querySelector('#md-kg').innerHTML=!temN?'':(pc<0?'<small>não fecha com os soltos do início — confira</small>':
@@ -698,8 +698,9 @@ function perguntarFardos(bob, sac, modo){
       const n=Number(inp.value);
       if(inp.value==='' || !Number.isInteger(n) || n<0 || n>999){ toast('erro',ad?'Digite o número de milheiros (0 a 999)':'Digite o número de fardos (0 a 999)',3000); inp.focus(); return; }
       if(ad){ fim({ fardos:n, soltos:0, formato:escolhido, origem:(escolhido && escolhido===fmt.sugerido)?'sugerido':'escolhido' }); return; }
-      if(n*PC_FARDO+soltos-ini<0){ toast('erro','Havia '+ini+' pacote(s) solto(s) no início — confira fardos e soltos',4000); return; }
-      const trava=travaFardos(bob, (antes+n*PC_FARDO+soltos-ini)*KG_PC, editarM?(n*PC_FARDO+soltos-ini)*KG_PC:null);
+      const pc=pacotesDaParte(n,soltos,ini);
+      if(pc<0){ toast('erro','Havia '+ini+' pacote(s) solto(s) no início — confira fardos e soltos',4000); return; }
+      const trava=travaFardos(bob, (antes+pc)*KG_PC, editarM?pc*KG_PC:null);
       if(trava){ toast('erro','⛔ '+trava,6000); inp.focus(); inp.select(); return; }
       // Formato NÃO trava o registro (01/10/2026, Gustavo: o encerrar turno
       // "prendia" quando o sistema não sabia o formato). Sem formato, a parte
@@ -797,7 +798,7 @@ async function trocarFormato(sac){
   const sd=(bob.formato||{}).setup_detectado;
   const antes=saida.formato||(bob.formato||{}).sugerido;
   const novo=await escolherFormato({ titulo:'Formato novo · '+sac, ok:'Confirmar troca',
-    sub:'Guardado: <b>'+txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0))+'</b> em '+esc((antes||'?').replace('x',' × '))+'. A <b>'+esc(bob.id)+'</b> continua na máquina.',
+    sub:'Guardado: <b>'+txtPc(pacotesDaParte(saida.fardos,saida.soltos,Number(bob.soltos_inicio)||0))+'</b> em '+esc((antes||'?').replace('x',' × '))+'. A <b>'+esc(bob.id)+'</b> continua na máquina.',
     label:'A SACOLEIRA VAI CORTAR AGORA', opcoes:(ent.permitidos||[]).filter(f=>f!==antes), sel:sd?sd.para:null,
     dica:sd?('Marcado pelo comprimento da máquina ('+Math.round(sd.mm_agora)+' mm).'):'',
     resumo:f=>'Continua a <b>'+esc(bob.id)+'</b> · agora <b>'+(f?esc(f.replace('x',' × ')):'?')+'</b>' });
@@ -831,7 +832,7 @@ async function finalizar(sac){
   // Máquina de um formato só (P3, 10/12/2026, Gustavo): não pergunta. O
   // formato da próxima sai da bobina bipada (servidor: proximo_pela_bobina).
   const prox=ent.proximo_pela_bobina?null:await escolherFormato({ titulo:'Próxima bobina · '+sac, ok:'Confirmar e bipar a próxima',
-    sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+(ehAD(bob)?txtMil(saida.fardos):txtPc(saida.fardos*PC_FARDO+saida.soltos-(Number(bob.soltos_inicio)||0)))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
+    sub:'Sai a <b>'+esc(bob.id)+'</b> com <b>'+(ehAD(bob)?txtMil(saida.fardos):txtPc(pacotesDaParte(saida.fardos,saida.soltos,Number(bob.soltos_inicio)||0)))+'</b> em '+esc((atual||'?').replace('x',' × '))+'.',
     // A próxima escolhe entre os formatos da MÁQUINA (a bobina AD que sai só
     // tinha o dela, que não é formato da máquina).
     label:'A PRÓXIMA BOBINA VAI CORTAR', opcoes:ent.formatos_maquina||ent.permitidos||[],
