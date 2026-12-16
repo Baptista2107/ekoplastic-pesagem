@@ -86,7 +86,7 @@ function constante(nome) {
   return m[0];
 }
 
-async function telaAdicionar(respostas) {
+async function telaAdicionar(respostas, { esperar = true, itens = [{ id: 'P1', fardos: 2 }] } = {}) {
   // fetch falso: cada chamada leva a próxima resposta da fila de sua rota
   const chamadas = [];
   const fila = JSON.parse(JSON.stringify(respostas));
@@ -99,25 +99,38 @@ async function telaAdicionar(respostas) {
       if (!r) throw new Error('chamada inesperada: ' + url);
       return { status: r.status, ok: r.status < 400, json: async () => r.body };
     },
-    document: { getElementById: () => ({ disabled: false, value: '' }) },
+    document: { getElementById: id => domFalso(ctxEls, id) },
     window: {},
   };
+  const ctxEls = {};
   vm.createContext(ctx);
   vm.runInContext(`
     const TURNOS = { C: { nome: 'TURNO C', curto: 'C' } };
     const state = { sessaoId: 10, turno: 'C', dataLanc: '2026-11-17', maquina: 'P1', formato: '40x50', cor: 'BC',
-                    fardos: 3, itens: [{ id: 'P1', fardos: 2 }], travado: false };
+                    fardos: 3, itens: ${JSON.stringify(itens)}, travado: false };
     function toast(m, t) { toasts.push([t, m]); }
     function renderLista() {} function atualizarBadgesPai() {} function resetSelecao() {} function atualizarPreview() {}
     function ehMil() { return false; } function kgMilDigitado() { return null; } async function checarCorIncomum() { return null; }
     function corNome(c) { return c; } function txtMil(n) { return n; }
     function itemDaEtiqueta(e) { return { id: e.id, fardos: e.qtd_sacos }; }
     ${extrair('abrirSessaoServidor')}
+    ${extrair('avisarRelancar')}
     ${extrair('adicionarItem')}
     this.state = state;
   `, ctx);
-  await vm.runInContext('adicionarItem()', ctx);
+  ctx.els = ctxEls;
+  ctx.fim = vm.runInContext('adicionarItem()', ctx);
+  if (esperar) await ctx.fim;
   return ctx;
+}
+// elemento falso: classList, innerHTML/textContent e disabled guardados por id
+function domFalso(els, id) {
+  if (!els[id]) {
+    const cl = new Set();
+    els[id] = { id, disabled: false, value: '', innerHTML: '', textContent: '',
+                classList: { add: c => cl.add(c), remove: c => cl.delete(c), contains: c => cl.has(c) } };
+  }
+  return els[id];
 }
 
 (async () => {
@@ -236,16 +249,55 @@ async function telaAdicionar(respostas) {
     ok(/\/cancelar`, SE_VAZIA\)/.test(extrair('iniciarSessao')) && /\/cancelar`, SE_VAZIA\)/.test(extrair('restaurarSessaoAberta')),
        'os outros 2 cancelamentos automáticos também mandam se_vazia');
 
-    console.log('\n[6] Tela: 409 de sessão CANCELADA com itens na lista → avisa quais relançar');
+    console.log('\n[6] Tela: 409 de sessão CANCELADA com itens na lista → janela com quais relançar');
+    // Revisor de 1d6c756: toast de 30 s sumia (e passava por baixo das janelas)
+    // e a lista zerava — as etiquetas nunca eram relançadas. Agora é janela que
+    // só fecha no "OK, vou lançar de novo".
     const ctx6 = await telaAdicionar({
       '/produto-acabado/item': [
         { status: 409, body: { ok: false, erro: 'A sessão #10 já foi cancelada', sessao_fechada: true, sessao_id: 10, como: 'cancelada' } },
         { status: 200, body: { ok: true, etiqueta: { id: 'P9', qtd_sacos: 3 } } }],
       '/sessoes': [{ status: 200, body: { ok: true, sessao_id: 11 } }],
-    });
-    ok(ctx6.toasts.some(([t, m]) => t === 'error' && /P1/.test(m) && /de novo/.test(m)),
-       'mostra (em vermelho) o item que precisa ser lançado de novo', ctx6.toasts);
+    }, { esperar: false, itens: [{ id: 'P0001224', maquina: 'P1', nome: 'Branca', formato: '40x50', fardos: 2 }] });
+    await sleep(50);
+    const jan = ctx6.els['modal-relancar'];
+    ok(jan && jan.classList.contains('on'), 'abre a janela (não um aviso que some)', jan);
+    ok(jan && /P0001224/.test(ctx6.els['relancar-lista'].innerHTML), 'a janela lista a etiqueta a lançar de novo',
+       ctx6.els['relancar-lista'] && ctx6.els['relancar-lista'].innerHTML);
+    await sleep(50);
+    ok(jan && jan.classList.contains('on'), 'a janela continua aberta enquanto ninguém toca OK');
+    ok(typeof ctx6.window._okRelancar === 'function', 'tem o botão "OK, vou lançar de novo"');
+    ctx6.window._okRelancar();
+    await ctx6.fim;
+    ok(!jan.classList.contains('on'), 'fecha no OK');
     ok(ctx6.chamadas.length === 3 && ctx6.state.sessaoId === 11, 'e segue: abre outra sessão e repete o item atual', ctx6.chamadas);
+    ok(!ctx6.toasts.some(([t, m]) => /de novo/.test(m)), 'não usa mais o aviso que some', ctx6.toasts);
+    ok(/z-index:\s*1100/.test(html.match(/#modal-relancar[^{]*\{[^}]*\}/) ? html.match(/#modal-relancar[^{]*\{[^}]*\}/)[0] : ''),
+       'a janela fica por cima das outras janelas (z-index acima de 1000)');
+
+    console.log('\n[8] Servidor: corpo ilegível no cancelar → 400, não cancela sem conferir');
+    const sBad = await sessaoPA();
+    await item(sBad);
+    const rBad = await fetch(BASE + `/sessoes/${sBad}/cancelar`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"se_vazia": tr' });
+    ok(rBad.status === 400, 'corpo quebrado → 400', rBad.status);
+    ok(contar(`SELECT COUNT(*) n FROM sessoes WHERE id = ? AND fim IS NULL`, sBad) === 1, 'a sessão continua aberta');
+
+    console.log('\n[9] Tela: ✕ travado durante o Adicionar; item novo não duplica');
+    const ctx9 = { URL_BASE: '', chamadas: [] };
+    ctx9.fetch = async (url) => { ctx9.chamadas.push(url); return { status: 200, ok: true, json: async () => ({ ok: true }) }; };
+    vm.createContext(ctx9);
+    vm.runInContext(`
+      const state = { sessaoId: 20, travado: true, itens: [{ id: 'P5' }] };
+      function toast() {} function renderLista() {} function atualizarBadgesPai() {} async function cancelarSessaoSeVazia() {}
+      ${extrair('removerItem')}
+      this.state = state;
+    `, ctx9);
+    await vm.runInContext(`removerItem('P5')`, ctx9);
+    ok(ctx9.chamadas.length === 0 && ctx9.state.itens.length === 1, 'com Adicionar a caminho, o ✕ não faz nada', ctx9.chamadas);
+    const ctxD = await telaAdicionar({
+      '/produto-acabado/item': [{ status: 200, body: { ok: true, etiqueta: { id: 'P9', qtd_sacos: 3 } } }],
+    }, { itens: [{ id: 'P9', fardos: 3 }] });
+    ok(ctxD.state.itens.filter(i => i.id === 'P9').length === 1, 'etiqueta que já está na lista não entra de novo', ctxD.state.itens);
 
     console.log('\n[7] Tela: sessão sem turno não quebra com TypeError');
     const ctx7 = { URL_BASE: '', fetch: async () => { throw new Error('não devia chamar'); }, window: {} };

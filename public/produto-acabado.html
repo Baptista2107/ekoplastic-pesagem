@@ -184,6 +184,8 @@
   /* Modal de confirmação de envio */
   .modal-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.72); z-index:1000; align-items:center; justify-content:center; padding:18px; }
   .modal-overlay.on { display:flex; }
+  /* "Lance de novo" fica por cima de qualquer outra janela: não pode sumir */
+  #modal-relancar { z-index: 1100; }
   .modal { background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:24px; max-width:520px; width:100%; max-height:88vh; overflow:auto; }
   .modal-titulo { font-size:18px; font-weight:900; margin-bottom:12px; color:var(--text); }
   .modal-corpo { font-size:14px; color:var(--text); margin-bottom:20px; line-height:1.5; }
@@ -473,6 +475,20 @@
     <div class="modal-acoes">
       <button class="btn-modal secundario" onclick="window._resolverCorIncomum(false)">← Corrigir cor</button>
       <button class="btn-modal primary" onclick="window._resolverCorIncomum(true)">Está certo, continuar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modal-relancar">
+  <div class="modal" style="border:2px solid var(--danger); max-width:520px;">
+    <div class="modal-titulo" style="color:var(--danger);">⚠ Lance de novo estes itens</div>
+    <div class="modal-corpo">
+      <div id="relancar-cab" style="margin-bottom:12px;"></div>
+      <div id="relancar-lista"></div>
+      <div style="margin-top:12px; font-size:14px; color:var(--muted);">Eles saíram com a sessão cancelada e NÃO vão ao Bling se não forem lançados de novo.</div>
+    </div>
+    <div class="modal-acoes">
+      <button class="btn-modal primary" onclick="window._okRelancar()">OK, vou lançar de novo</button>
     </div>
   </div>
 </div>
@@ -842,6 +858,23 @@ function confirmarCorIncomum(aviso) {
   });
 }
 
+// Sessão cancelada em outro aparelho levou junto os itens desta lista (16/12/
+// 2026, revisor de 1d6c756): janela que só fecha no OK, com cada etiqueta —
+// um aviso que some sozinho passava e as etiquetas nunca eram relançadas.
+function avisarRelancar(sessaoId, perdidos) {
+  return new Promise(resolve => {
+    const e = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    document.getElementById('relancar-cab').textContent =
+      `A sessão #${sessaoId} foi CANCELADA em outro aparelho, com ${perdidos.length} ${perdidos.length === 1 ? 'item' : 'itens'} desta lista:`;
+    document.getElementById('relancar-lista').innerHTML = perdidos.map(i =>
+      `<div class="rev-item"><span><b>${e(i.id)}</b> · <span class="maq-tag">${e(i.maquina || '?')}</span> ${e(i.nome || i.cor)} · ${e(String(i.formato).replace('x', ' × '))}</span>
+         <span class="rev-kg">${i.mil ? e(txtMil(i.fardos)) : e(i.fardos) + ' fardo(s)'}</span></div>`).join('');
+    const el = document.getElementById('modal-relancar');
+    el.classList.add('on');
+    window._okRelancar = () => { el.classList.remove('on'); resolve(); };
+  });
+}
+
 async function adicionarItem() {
   if (state.travado) return;
   if (!(state.maquina && state.formato && state.cor && state.fardos >= 1)) return;
@@ -870,8 +903,7 @@ async function adicionarItem() {
     if (r.status === 409 && d && d.sessao_fechada) {
       const perdidos = d.como === 'cancelada' ? state.itens.slice() : [];
       if (perdidos.length) {
-        const lista = perdidos.map(i => `${i.id} (${i.maquina || '?'} ${i.nome || corNome(i.cor)} ${i.formato} · ${i.mil ? txtMil(i.fardos) : i.fardos + ' f'})`).join(' | ');
-        toast(`⚠ A sessão #${state.sessaoId} foi CANCELADA em outro aparelho. Lance de novo: ${lista}`, 'error', 30000);
+        await avisarRelancar(state.sessaoId, perdidos);   // fica até o OK
       } else {
         toast(`A sessão #${state.sessaoId} foi fechada em outro aparelho — abrindo outra do mesmo turno`, 'warn', 5000);
       }
@@ -884,7 +916,7 @@ async function adicionarItem() {
     }
     if (!d.ok) throw new Error(d.erro || 'Erro ao adicionar');
     const e = d.etiqueta;
-    state.itens.unshift(itemDaEtiqueta(e));
+    if (!state.itens.some(i => i.id === e.id)) state.itens.unshift(itemDaEtiqueta(e));
     renderLista();
     atualizarBadgesPai();
     toast(`➕ ${state.maquina} · ${corNome(state.cor)} ${state.formato} · ${mil ? txtMil(state.fardos) : state.fardos + ' fardo(s)'}`, 'success', 2200);
@@ -893,6 +925,9 @@ async function adicionarItem() {
   finally { state.travado = false; atualizarPreview(); }
 }
 async function removerItem(id) {
+  // Adicionar a caminho: o ✕ espera (a lista ainda vai mudar e a sessão pode
+  // ser trocada no meio — tirar item agora erraria a conta do "se vazia").
+  if (state.travado) return;
   try {
     const r = await fetch(URL_BASE + '/etiquetas/' + id + '/cancelar', { method: 'POST' });
     const d = await r.json().catch(() => ({}));

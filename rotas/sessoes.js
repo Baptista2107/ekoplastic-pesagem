@@ -240,7 +240,9 @@ async function rotasSessoes(req, res, parsed, pathname) {
     const id = parseInt(m[1]);
     // O corpo é lido ANTES de olhar a sessão: depois daqui não há await até o
     // UPDATE, então ninguém finaliza nem lança item entre a conferência e ele.
-    let bodyC = {}; try { bodyC = await lerBodyJson(req); } catch (e) {}
+    // Corpo ilegível → 400: cancelar sem conseguir ler o se_vazia seria
+    // cancelar sem conferir (revisor de 1d6c756).
+    let bodyC = {}; try { bodyC = await lerBodyJson(req); } catch (e) { return jsonErr(res, 400, e.message); }
     const s = dbStmts.getSessao.get(id);
     if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
     if (s.fim) return jsonErr(res, 400, 'Sessão já finalizada — use reenviar-bling se for o caso');
