@@ -738,8 +738,10 @@ async function iniciarSessao(k) {
   const data = inp ? inp.value : '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) { toast(`Escolha uma data válida para o ${TURNOS[k] ? TURNOS[k].curto : 'turno'}`, 'error'); return; }
   // Se já há uma sessão aberta vazia (ex.: veio de uma troca de turno), cancela antes de abrir outra.
+  // Com item lançado em outro aparelho o servidor recusa (se_vazia) e a sessão
+  // fica aberta para quem lançou.
   if (state.sessaoId && state.itens.length === 0) {
-    try { await fetch(URL_BASE + `/sessoes/${state.sessaoId}/cancelar`, { method: 'POST' }); } catch (e) {}
+    try { await fetch(URL_BASE + `/sessoes/${state.sessaoId}/cancelar`, SE_VAZIA); } catch (e) {}
     state.sessaoId = null;
   }
   try {
@@ -755,6 +757,9 @@ async function iniciarSessao(k) {
 
 // Abre a sessão do turno k na data dada e devolve o número dela.
 async function abrirSessaoServidor(k, data) {
+  // Sessão antiga retomada sem turno_codigo: TURNOS[null].nome quebrava com
+  // "Cannot read properties of undefined" — melhor um erro que diga o que fazer.
+  if (!TURNOS[k]) throw new Error('sessão sem turno — volte e escolha o turno');
   const r = await fetch(URL_BASE + '/sessoes', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ tipo: 'produto-acabado', turno_codigo: k, fornecedor: TURNOS[k].nome, data_lancamento: data, operador: (window.EKO_RESPONSAVEL || null) }),
@@ -859,8 +864,17 @@ async function adicionarItem() {
     // Sessão fechada em outro aparelho (16/12/2026): o item NÃO entrou. A
     // lista daqui era de uma sessão que não existe mais — zera, abre outra do
     // mesmo turno e data e repete UMA vez.
+    // Se ela foi CANCELADA com itens na lista daqui, esses itens saíram junto
+    // (não vão ao Bling): a tela diz quais lançar de novo em vez de zerar calada.
+    // Finalizada: os itens foram com ela ao Bling, zerar é o certo.
     if (r.status === 409 && d && d.sessao_fechada) {
-      toast(`A sessão #${state.sessaoId} foi fechada em outro aparelho — abrindo outra do mesmo turno`, 'warn', 5000);
+      const perdidos = d.como === 'cancelada' ? state.itens.slice() : [];
+      if (perdidos.length) {
+        const lista = perdidos.map(i => `${i.id} (${i.maquina || '?'} ${i.nome || corNome(i.cor)} ${i.formato} · ${i.mil ? txtMil(i.fardos) : i.fardos + ' f'})`).join(' | ');
+        toast(`⚠ A sessão #${state.sessaoId} foi CANCELADA em outro aparelho. Lance de novo: ${lista}`, 'error', 30000);
+      } else {
+        toast(`A sessão #${state.sessaoId} foi fechada em outro aparelho — abrindo outra do mesmo turno`, 'warn', 5000);
+      }
       state.itens = []; renderLista();
       state.sessaoId = await abrirSessaoServidor(state.turno, state.dataLanc);
       atualizarBadgesPai();
@@ -968,12 +982,34 @@ async function confirmarEnvioBling() {
   } catch (e) { toast('Erro: ' + e.message, 'error'); atualizarResumo(); }
 }
 
+// Cancelamento automático ("a lista daqui ficou vazia"): o servidor só cancela
+// se a sessão não tiver item nenhum (16/12/2026). Se outro aparelho lançou item
+// nela, recusa com 409 sessao_com_itens — a tela fica na sessão e mostra os itens.
+const SE_VAZIA = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ se_vazia: true }) };
 async function cancelarSessaoSeVazia() {
   if (state.sessaoId && state.itens.length === 0) {
-    try { await fetch(URL_BASE + `/sessoes/${state.sessaoId}/cancelar`, { method: 'POST' }); } catch (e) {}
+    let d = null;
+    try { const r = await fetch(URL_BASE + `/sessoes/${state.sessaoId}/cancelar`, SE_VAZIA); d = await r.json(); } catch (e) {}
+    if (d && d.sessao_com_itens) {
+      toast(`A sessão #${state.sessaoId} tem ${d.itens} item(ns) lançado(s) em outro aparelho — continua aberta`, 'warn', 6000);
+      await recarregarItensDaSessao(state.sessaoId);
+      return;
+    }
     atualizarBadgesPai();
     resetSessao();
   }
+}
+// Relê do servidor os itens ativos da sessão (os do outro aparelho também).
+async function recarregarItensDaSessao(id) {
+  try {
+    const r = await fetch(URL_BASE + '/sessoes/abertas?tipo=produto-acabado');
+    const d = await r.json();
+    const s = d && d.ok && (d.sessoes || []).find(x => x.id === id);
+    if (!s) { resetSessao(); return; }
+    state.itens = (s.etiquetas || []).slice().reverse().map(itemDaEtiqueta);
+    renderLista();
+    atualizarBadgesPai();
+  } catch (e) { toast('Erro ao reler a sessão: ' + e.message, 'error'); }
 }
 function resetSessao() {
   state.sessaoId = null; state.turno = null; state.turnoPre = null; state.dataLanc = null; state.maquina = null; state.formato = null; state.cor = null; state.fardos = 0; state.itens = [];
@@ -1015,7 +1051,7 @@ async function restaurarSessaoAberta() {
       const temItens = s.etiquetas && s.etiquetas.length > 0;
       if (!temItens) {
         if (!sessaoOrfa(s, agoraMs)) continue;   // vazia e recente: de outro aparelho, não mexe
-        try { await fetch(URL_BASE + `/sessoes/${s.id}/cancelar`, { method: 'POST' }); orfasCanceladas++; } catch (e) {}
+        try { const rc = await fetch(URL_BASE + `/sessoes/${s.id}/cancelar`, SE_VAZIA); if (rc.ok) orfasCanceladas++; } catch (e) {}
       } else if (!ativa) {
         ativa = s;
       }

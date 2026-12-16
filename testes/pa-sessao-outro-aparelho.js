@@ -11,6 +11,11 @@
 //    [2] tela: sessão vazia RECENTE (≤ 30 min) não é órfã — não cancela;
 //    [3] tela: recebeu 409 sessao_fechada → zera a lista, abre outra sessão
 //        do mesmo turno e data e repete o item UMA vez.
+//    [4] servidor: cancelar com { se_vazia: true } recusa sessão com item
+//        ativo (revisor de c38cb92: B com lista velha cancelava os itens de A);
+//    [5] tela: cancelamento automático manda se_vazia; recusado, fica na
+//        sessão e relê os itens; [6] 409 de sessão CANCELADA com itens na lista
+//        diz quais etiquetas lançar de novo; [7] sessão sem turno: erro claro.
 //  [1] sobe o server.js real com banco temporário; [2] e [3] rodam as
 //  funções da tela no Node (vm), com fetch falso.
 // ════════════════════════════════════════════════════════════════════
@@ -174,6 +179,81 @@ async function telaAdicionar(respostas) {
     });
     ok(ctx2.chamadas.length === 3, 'repete só UMA vez (não fica em laço)', ctx2.chamadas);
     ok(ctx2.toasts.some(([t]) => t === 'error'), 'na 2ª recusa mostra o erro', ctx2.toasts);
+
+    // ── Revisor de c38cb92: sessão CANCELADA COM ITENS (16/12/2026) ──────
+    // A e B na mesma sessão; B remove o último item que vê (lista velha) e o
+    // cancelarSessaoSeVazia dele cancelava a sessão, levando junto os itens
+    // que A lançou (etiqueta já no fardo, fora do Bling, ninguém via).
+    console.log('\n[4] Servidor: cancelamento "se vazia" não cancela sessão com item');
+    const sAB = await sessaoPA();
+    const iA = await item(sAB);
+    ok(iA.status === 200, 'aparelho A lança um item', iA.body);
+    const cv = await req('POST', `/sessoes/${sAB}/cancelar`, { se_vazia: true });
+    ok(cv.status === 409 && cv.body && cv.body.sessao_com_itens === true && cv.body.itens === 1,
+       'B pede cancelar "se vazia" com item de A → 409 sessao_com_itens', cv);
+    ok(contar(`SELECT COUNT(*) n FROM sessoes WHERE id = ? AND fim IS NULL`, sAB) === 1, 'a sessão continua aberta');
+    ok(contar(`SELECT COUNT(*) n FROM etiquetas WHERE sessao_id = ? AND status = 'bipada'`, sAB) === 1,
+       'o item de A continua ativo');
+    const sVz = await sessaoPA();
+    const cv2 = await req('POST', `/sessoes/${sVz}/cancelar`, { se_vazia: true });
+    ok(cv2.status === 200, 'vazia de verdade → cancela', cv2.body);
+    const sMan = await sessaoPA();
+    await item(sMan);
+    const cm = await req('POST', `/sessoes/${sMan}/cancelar`);
+    ok(cm.status === 200, 'cancelar SEM o indicador (manual) segue como antes', cm.body);
+    const i4 = await item(sMan);
+    ok(i4.status === 409 && i4.body.como === 'cancelada', '409 do item diz que foi CANCELADA', i4.body);
+    ok(i3.body.como === 'finalizada', '409 do item diz que foi FINALIZADA', i3.body);
+
+    console.log('\n[5] Tela: cancelarSessaoSeVazia recusado → não larga a sessão');
+    const ctx5 = { URL_BASE: '', chamadas: [], toasts: [], resets: 0 };
+    ctx5.fetch = async (url, opc) => {
+      ctx5.chamadas.push({ url, corpo: opc && opc.body ? JSON.parse(opc.body) : null });
+      if (url.endsWith('/cancelar'))
+        return { status: 409, ok: false, json: async () => ({ ok: false, erro: 'tem item', sessao_com_itens: true, itens: 1 }) };
+      if (url.startsWith('/sessoes/abertas'))
+        return { status: 200, ok: true, json: async () => ({ ok: true, sessoes: [
+          { id: 20, etiquetas: [{ id: 'P7', qtd_sacos: 4 }] }] }) };
+      throw new Error('chamada inesperada: ' + url);
+    };
+    vm.createContext(ctx5);
+    vm.runInContext(`
+      const state = { sessaoId: 20, itens: [] };
+      function toast(m, t) { toasts.push([t, m]); }
+      function renderLista() {} function atualizarBadgesPai() {}
+      function resetSessao() { resets++; state.sessaoId = null; }
+      function itemDaEtiqueta(e) { return { id: e.id, fardos: e.qtd_sacos }; }
+      ${constante('SE_VAZIA')}
+      ${extrair('recarregarItensDaSessao')}
+      ${extrair('cancelarSessaoSeVazia')}
+      this.state = state;
+    `, ctx5);
+    await vm.runInContext('cancelarSessaoSeVazia()', ctx5);
+    ok(ctx5.chamadas[0].corpo && ctx5.chamadas[0].corpo.se_vazia === true, 'pede cancelar com o indicador se_vazia', ctx5.chamadas);
+    ok(ctx5.resets === 0 && ctx5.state.sessaoId === 20, 'recusado: a tela continua na sessão', ctx5.state);
+    ok(ctx5.state.itens.length === 1 && ctx5.state.itens[0].id === 'P7', 'recarrega os itens lançados no outro aparelho', ctx5.state.itens);
+    ok(ctx5.toasts.some(([t, m]) => /outro aparelho/.test(m)), 'avisa o operador', ctx5.toasts);
+    ok(/\/cancelar`, SE_VAZIA\)/.test(extrair('iniciarSessao')) && /\/cancelar`, SE_VAZIA\)/.test(extrair('restaurarSessaoAberta')),
+       'os outros 2 cancelamentos automáticos também mandam se_vazia');
+
+    console.log('\n[6] Tela: 409 de sessão CANCELADA com itens na lista → avisa quais relançar');
+    const ctx6 = await telaAdicionar({
+      '/produto-acabado/item': [
+        { status: 409, body: { ok: false, erro: 'A sessão #10 já foi cancelada', sessao_fechada: true, sessao_id: 10, como: 'cancelada' } },
+        { status: 200, body: { ok: true, etiqueta: { id: 'P9', qtd_sacos: 3 } } }],
+      '/sessoes': [{ status: 200, body: { ok: true, sessao_id: 11 } }],
+    });
+    ok(ctx6.toasts.some(([t, m]) => t === 'error' && /P1/.test(m) && /de novo/.test(m)),
+       'mostra (em vermelho) o item que precisa ser lançado de novo', ctx6.toasts);
+    ok(ctx6.chamadas.length === 3 && ctx6.state.sessaoId === 11, 'e segue: abre outra sessão e repete o item atual', ctx6.chamadas);
+
+    console.log('\n[7] Tela: sessão sem turno não quebra com TypeError');
+    const ctx7 = { URL_BASE: '', fetch: async () => { throw new Error('não devia chamar'); }, window: {} };
+    vm.createContext(ctx7);
+    vm.runInContext(`const TURNOS = { C: { nome: 'TURNO C' } }; ${extrair('abrirSessaoServidor')}`, ctx7);
+    let msg7 = '';
+    try { await vm.runInContext('abrirSessaoServidor(null, "2026-11-17")', ctx7); } catch (e) { msg7 = e.message; }
+    ok(/turno/i.test(msg7) && !/Cannot read/.test(msg7), 'erro claro pedindo o turno', msg7);
   } catch (e) {
     falhou++; console.log('  \x1b[31m✗ ERRO\x1b[0m', e.stack || e.message);
   } finally {

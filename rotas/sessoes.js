@@ -238,9 +238,27 @@ async function rotasSessoes(req, res, parsed, pathname) {
   // POST /sessoes/:id/cancelar  → marca etiquetas como canceladas e sessão também
   if ((m = pathname.match(/^\/sessoes\/(\d+)\/cancelar$/)) && req.method === 'POST') {
     const id = parseInt(m[1]);
+    // O corpo é lido ANTES de olhar a sessão: depois daqui não há await até o
+    // UPDATE, então ninguém finaliza nem lança item entre a conferência e ele.
+    let bodyC = {}; try { bodyC = await lerBodyJson(req); } catch (e) {}
     const s = dbStmts.getSessao.get(id);
     if (!s) return jsonErr(res, 404, 'Sessão não encontrada');
     if (s.fim) return jsonErr(res, 400, 'Sessão já finalizada — use reenviar-bling se for o caso');
+    // Cancelamento AUTOMÁTICO da tela ("a lista ficou vazia", body { se_vazia:
+    // true }) só cancela se a sessão não tiver item ativo (16/12/2026, revisor
+    // de c38cb92): com dois aparelhos na mesma sessão, a lista de um pode estar
+    // velha — B tirava o último item que via e levava junto, cancelados, os
+    // itens que A tinha lançado (etiqueta já no fardo, fora do Bling). A
+    // contagem e o UPDATE abaixo rodam sem await no meio: nada entra entre eles.
+    // Sem o indicador (cancelar de propósito, retirada, testes) segue como antes.
+    if (bodyC && bodyC.se_vazia === true) {
+      const n = db.prepare(`SELECT COUNT(*) n FROM etiquetas WHERE sessao_id = ? AND status IN ('aguardando_bipe','bipada')`).get(id).n;
+      if (n > 0) {
+        logW('sessao', `Cancelar #${id} recusado: ainda tem ${n} item(ns) ativo(s) (lançados em outro aparelho?)`);
+        return jsonErr(res, 409, `A sessão #${id} ainda tem ${n} item(ns) — não foi cancelada`,
+          { sessao_com_itens: true, sessao_id: id, itens: n });
+      }
+    }
     const tr = makeTransaction(() => {
       // Se for retirada: devolve as etiquetas ORIGINAIS consumidas por esta
       // sessão para 'bipada' (aptas a bipar de novo). Tem que rodar ANTES de

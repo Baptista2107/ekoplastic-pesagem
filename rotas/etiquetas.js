@@ -40,7 +40,7 @@ function recusarSessaoFechada(res, sessao) {
   const como = sessao.bling_status === 'cancelada' ? 'cancelada' : 'finalizada';
   logW('sessao', `Item recusado: sessão #${sessao.id} já ${como}`);
   return jsonErr(res, 409, `A sessão #${sessao.id} já foi ${como} — este item não entrou nela`,
-    { sessao_fechada: true, sessao_id: sessao.id });
+    { sessao_fechada: true, sessao_id: sessao.id, como });
 }
 
 // Devolve NAO_TRATADA quando nenhuma rota daqui atende o pedido.
