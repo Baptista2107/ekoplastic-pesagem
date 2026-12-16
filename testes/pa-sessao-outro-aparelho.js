@@ -114,6 +114,7 @@ async function telaAdicionar(respostas, { esperar = true, itens = [{ id: 'P1', f
     function corNome(c) { return c; } function txtMil(n) { return n; }
     function itemDaEtiqueta(e) { return { id: e.id, fardos: e.qtd_sacos }; }
     ${extrair('abrirSessaoServidor')}
+    ${extrair('fecharModalEnvio')}
     ${extrair('avisarRelancar')}
     ${extrair('adicionarItem')}
     this.state = state;
@@ -259,14 +260,21 @@ function domFalso(els, id) {
         { status: 200, body: { ok: true, etiqueta: { id: 'P9', qtd_sacos: 3 } } }],
       '/sessoes': [{ status: 200, body: { ok: true, sessao_id: 11 } }],
     }, { esperar: false, itens: [{ id: 'P0001224', maquina: 'P1', nome: 'Branca', formato: '40x50', fardos: 2 }] });
+    // "Confirmar lançamento" aberta (FINALIZAR tocado com o Adicionar a caminho)
+    domFalso(ctx6.els, 'modal-confirmar-envio').classList.add('on');
     await sleep(50);
     const jan = ctx6.els['modal-relancar'];
+    ok(!ctx6.els['modal-confirmar-envio'].classList.contains('on'),
+       'fecha a "Confirmar lançamento" (que mostrava os itens cancelados)');
+    ok(/1 item/.test((ctx6.els['relancar-total'] || {}).textContent || ''),
+       'o total de itens aparece junto do botão OK', ctx6.els['relancar-total']);
     ok(jan && jan.classList.contains('on'), 'abre a janela (não um aviso que some)', jan);
     ok(jan && /P0001224/.test(ctx6.els['relancar-lista'].innerHTML), 'a janela lista a etiqueta a lançar de novo',
        ctx6.els['relancar-lista'] && ctx6.els['relancar-lista'].innerHTML);
     await sleep(50);
     ok(jan && jan.classList.contains('on'), 'a janela continua aberta enquanto ninguém toca OK');
     ok(typeof ctx6.window._okRelancar === 'function', 'tem o botão "OK, vou lançar de novo"');
+    ok(ctx6.chamadas.length === 1, 'nada é repetido antes do OK (nem sessão nova, nem item)', ctx6.chamadas);
     ctx6.window._okRelancar();
     await ctx6.fim;
     ok(!jan.classList.contains('on'), 'fecha no OK');
@@ -283,21 +291,47 @@ function domFalso(els, id) {
     ok(contar(`SELECT COUNT(*) n FROM sessoes WHERE id = ? AND fim IS NULL`, sBad) === 1, 'a sessão continua aberta');
 
     console.log('\n[9] Tela: ✕ travado durante o Adicionar; item novo não duplica');
-    const ctx9 = { URL_BASE: '', chamadas: [] };
+    const ctx9 = { URL_BASE: '', chamadas: [], toasts: [] };
     ctx9.fetch = async (url) => { ctx9.chamadas.push(url); return { status: 200, ok: true, json: async () => ({ ok: true }) }; };
     vm.createContext(ctx9);
     vm.runInContext(`
       const state = { sessaoId: 20, travado: true, itens: [{ id: 'P5' }] };
-      function toast() {} function renderLista() {} function atualizarBadgesPai() {} async function cancelarSessaoSeVazia() {}
+      function toast(m, t) { toasts.push([t, m]); } function renderLista() {} function atualizarBadgesPai() {} async function cancelarSessaoSeVazia() {}
       ${extrair('removerItem')}
       this.state = state;
     `, ctx9);
     await vm.runInContext(`removerItem('P5')`, ctx9);
     ok(ctx9.chamadas.length === 0 && ctx9.state.itens.length === 1, 'com Adicionar a caminho, o ✕ não faz nada', ctx9.chamadas);
+    ok(ctx9.toasts.some(([t, m]) => /espere/i.test(m)), 'e diz para esperar o item entrar', ctx9.toasts);
     const ctxD = await telaAdicionar({
       '/produto-acabado/item': [{ status: 200, body: { ok: true, etiqueta: { id: 'P9', qtd_sacos: 3 } } }],
     }, { itens: [{ id: 'P9', fardos: 3 }] });
     ok(ctxD.state.itens.filter(i => i.id === 'P9').length === 1, 'etiqueta que já está na lista não entra de novo', ctxD.state.itens);
+
+    console.log('\n[10] Tela: FINALIZAR e "Confirmar e enviar" esperam o Adicionar a caminho');
+    // Revisor de d794a93: FINALIZAR com Adicionar a caminho → 409 cancelada abria
+    // o "Lance de novo" por cima da "Confirmar lançamento" com os itens velhos;
+    // depois do OK o "Confirmar e enviar" finalizava a sessão nova com 1 item.
+    const ctx10 = { URL_BASE: '', chamadas: [], toasts: [] };
+    ctx10.fetch = async (url) => { ctx10.chamadas.push(url); return { status: 200, ok: true, json: async () => ({ ok: true }) }; };
+    ctx10.document = { getElementById: id => domFalso(ctx10.els, id) };
+    ctx10.els = {};
+    vm.createContext(ctx10);
+    vm.runInContext(`
+      const TURNOS = { C: { nome: 'TURNO C' } };
+      const state = { sessaoId: 11, turno: 'C', dataLanc: '2026-11-17', travado: true, itens: [{ id: 'P9', fardos: 3 }] };
+      function toast(m, t) { toasts.push([t, m]); } function fmtDataBR(d) { return d; } function corBolinha() { return ''; }
+      function txtMil(n) { return n; } function fmtKg(k) { return k; } function totaisLista() { return ''; }
+      function resetSessao() {} function atualizarResumo() {}
+      ${extrair('finalizar')}
+      ${extrair('fecharModalEnvio')}
+      ${extrair('confirmarEnvioBling')}
+      this.state = state;
+    `, ctx10);
+    vm.runInContext('finalizar()', ctx10);
+    ok(!domFalso(ctx10.els, 'modal-confirmar-envio').classList.contains('on'), 'FINALIZAR com Adicionar a caminho não abre o resumo');
+    await vm.runInContext('confirmarEnvioBling()', ctx10);
+    ok(ctx10.chamadas.length === 0, '"Confirmar e enviar" com Adicionar a caminho não finaliza', ctx10.chamadas);
 
     console.log('\n[7] Tela: sessão sem turno não quebra com TypeError');
     const ctx7 = { URL_BASE: '', fetch: async () => { throw new Error('não devia chamar'); }, window: {} };
