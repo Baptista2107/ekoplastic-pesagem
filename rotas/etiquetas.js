@@ -645,6 +645,12 @@ async function rotasEtiquetas(req, res, parsed, pathname) {
     const sessaoPA = dbStmts.getSessao.get(sessaoIdPA);
     if (!sessaoPA) return jsonErr(res, 404, 'Sessão não encontrada');
     if (sessaoPA.tipo !== 'produto-acabado') return jsonErr(res, 400, `Sessão #${sessaoIdPA} não é de produto acabado`);
+    // Sessão fechada não recebe item (16/12/2026; caso 18/11 08:22, sessão
+    // 33330): outro aparelho cancelou a sessão vazia, os 4 itens do turno C
+    // entraram nela assim mesmo e o Finalizar deu "Sessão já finalizada" — o
+    // turno não foi ao Bling. A tela recebe 409 sessao_fechada, abre outra
+    // sessão do mesmo turno e repete uma vez.
+    if (sessaoPA.fim) return recusarSessaoFechada(res, sessaoPA);
 
     // Sacola de MILHEIRO (04/12/2026, Gustavo): P2/P3, 38x48/29x39, Preta ou
     // Verde (a cor da bobina AD), contada em milheiros (pacote de 1.000). O

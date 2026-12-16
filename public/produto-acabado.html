@@ -743,13 +743,7 @@ async function iniciarSessao(k) {
     state.sessaoId = null;
   }
   try {
-    const r = await fetch(URL_BASE + '/sessoes', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tipo: 'produto-acabado', turno_codigo: k, fornecedor: TURNOS[k].nome, data_lancamento: data, operador: (window.EKO_RESPONSAVEL || null) }),
-    });
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.erro || 'Falha ao abrir sessão');
-    state.sessaoId = d.sessao_id; state.turno = k; state.dataLanc = data; state.itens = [];
+    state.sessaoId = await abrirSessaoServidor(k, data); state.turno = k; state.dataLanc = data; state.itens = [];
     document.getElementById('overlay-turno').classList.remove('on');
     document.getElementById('main').classList.add('on');
     document.getElementById('list-turno').textContent = `${TURNOS[k].nome} · ${fmtDataBR(data)}`;
@@ -757,6 +751,17 @@ async function iniciarSessao(k) {
     atualizarBadgesPai();
     toast(`✓ ${TURNOS[k].curto} · ${fmtDataBR(data)} · Sessão #${state.sessaoId}`, 'success');
   } catch (e) { toast('Erro ao iniciar: ' + e.message, 'error'); }
+}
+
+// Abre a sessão do turno k na data dada e devolve o número dela.
+async function abrirSessaoServidor(k, data) {
+  const r = await fetch(URL_BASE + '/sessoes', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tipo: 'produto-acabado', turno_codigo: k, fornecedor: TURNOS[k].nome, data_lancamento: data, operador: (window.EKO_RESPONSAVEL || null) }),
+  });
+  const d = await r.json();
+  if (!d.ok) throw new Error(d.erro || 'Falha ao abrir sessão');
+  return d.sessao_id;
 }
 
 // Data sugerida: turno A = hoje; turnos C e EXTRA = ontem (lançados no dia
@@ -845,11 +850,24 @@ async function adicionarItem() {
   try {
     const corpo = { sessao_id: state.sessaoId, corKey: state.cor, formato: state.formato, maquina: state.maquina };
     if (mil) { corpo.milheiros = state.fardos; corpo.kg = kgMil; } else corpo.fardos = state.fardos;
-    const r = await fetch(URL_BASE + '/produto-acabado/item', {
+    const postar = () => fetch(URL_BASE + '/produto-acabado/item', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(corpo),
     });
-    const d = await r.json();
+    let r = await postar();
+    let d = await r.json();
+    // Sessão fechada em outro aparelho (16/12/2026): o item NÃO entrou. A
+    // lista daqui era de uma sessão que não existe mais — zera, abre outra do
+    // mesmo turno e data e repete UMA vez.
+    if (r.status === 409 && d && d.sessao_fechada) {
+      toast(`A sessão #${state.sessaoId} foi fechada em outro aparelho — abrindo outra do mesmo turno`, 'warn', 5000);
+      state.itens = []; renderLista();
+      state.sessaoId = await abrirSessaoServidor(state.turno, state.dataLanc);
+      atualizarBadgesPai();
+      corpo.sessao_id = state.sessaoId;
+      r = await postar();
+      d = await r.json();
+    }
     if (!d.ok) throw new Error(d.erro || 'Erro ao adicionar');
     const e = d.etiqueta;
     state.itens.unshift(itemDaEtiqueta(e));
@@ -976,6 +994,15 @@ function atualizarBadgesPai() {
 // ── Restaurar sessão aberta (reload/voltar) ──
 // Cancela sessões órfãs (abertas sem itens ativos) e retoma a 1ª que tiver
 // itens. Sem isso, sessões vazias de testes anteriores mantêm o badge aceso.
+// Órfã = vazia há mais de ORFA_MIN minutos (16/12/2026). Antes era qualquer
+// vazia: em 18/11 08:22 o Bruno abriu esta tela em outro aparelho 28 s depois
+// de o Adnilson abrir a sessão do turno C (ainda sem item) e a cancelou.
+const ORFA_MIN = 30;
+function sessaoOrfa(s, agoraMs) {
+  if (s.etiquetas && s.etiquetas.length > 0) return false;
+  const ini = Date.parse(s.inicio || '');
+  return !Number.isFinite(ini) || (agoraMs - ini) > ORFA_MIN * 60000;
+}
 async function restaurarSessaoAberta() {
   try {
     const r = await fetch(URL_BASE + '/sessoes/abertas?tipo=produto-acabado');
@@ -983,9 +1010,11 @@ async function restaurarSessaoAberta() {
     const d = await r.json();
     if (!d.ok || !d.sessoes) return;
     let orfasCanceladas = 0, ativa = null;
+    const agoraMs = Date.now();
     for (const s of d.sessoes) {
       const temItens = s.etiquetas && s.etiquetas.length > 0;
       if (!temItens) {
+        if (!sessaoOrfa(s, agoraMs)) continue;   // vazia e recente: de outro aparelho, não mexe
         try { await fetch(URL_BASE + `/sessoes/${s.id}/cancelar`, { method: 'POST' }); orfasCanceladas++; } catch (e) {}
       } else if (!ativa) {
         ativa = s;
